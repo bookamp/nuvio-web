@@ -7,11 +7,15 @@ import {
 	attachNativeAudioTracks,
 	type VideoWithAudioTracks,
 } from "#lib/player/media.js";
+import type { ServerTranscodeSession } from "#lib/player/server-transcode-session.js";
 import type {
 	AudioPreference,
 	TransmuxReason,
 	TransmuxSession,
 } from "#lib/player/transmux-session.js";
+
+export type FixReason = TransmuxReason | "video";
+type FixSession = TransmuxSession | ServerTranscodeSession;
 
 interface MediaDeps {
 	src: () => string;
@@ -21,6 +25,10 @@ interface MediaDeps {
 	onFatal: (message: string) => void;
 	/** The track to start on, applied once a source shows more than one. */
 	audioPreference: () => AudioPreference;
+	audioRisky?: () => boolean;
+	videoCodecBlocked?: () => boolean;
+	requestHeaders?: () => Record<string, string> | undefined;
+	startTime?: () => number;
 }
 
 type AudioTrackList = AudioTrackOption[];
@@ -131,8 +139,40 @@ function attachTransmux(
 
 interface AudioFix {
 	src: string;
-	session: TransmuxSession;
+	session: FixSession;
 	resumeAt: number;
+}
+
+async function openFixSession(
+	src: string,
+	reason: FixReason,
+	preference: AudioPreference,
+	options: {
+		audioRisky: boolean;
+		videoBlocked: boolean;
+		headers?: Record<string, string>;
+	},
+): Promise<FixSession | null> {
+	if (reason !== "video" && !options.videoBlocked) {
+		const transmux = await import("#lib/player/transmux-session.js")
+			.then(({ prepareTransmux }) => prepareTransmux(src, reason, preference))
+			.catch(() => null);
+		if (transmux) {
+			return transmux;
+		}
+	}
+	if (reason === "probe" && !options.audioRisky && !options.videoBlocked) {
+		return null;
+	}
+	return import("#lib/player/server-transcode-session.js")
+		.then(({ prepareServerTranscode }) =>
+			prepareServerTranscode(src, preference, {
+				headers: options.headers,
+				forceVideoTranscode: reason === "video" || options.videoBlocked,
+				forceAudioTranscode: reason === "silent",
+			}),
+		)
+		.catch(() => null);
 }
 
 /**
@@ -141,21 +181,30 @@ interface AudioFix {
  * effect. One probe per source at a time.
  */
 function createSourceFix(
-	deps: Pick<MediaDeps, "src" | "video" | "audioPreference">,
+	deps: Pick<
+		MediaDeps,
+		| "src"
+		| "video"
+		| "audioPreference"
+		| "audioRisky"
+		| "videoCodecBlocked"
+		| "requestHeaders"
+		| "startTime"
+	>,
 ) {
 	let fix = $state.raw<AudioFix | null>(null);
-	let probing: { src: string; result: Promise<boolean> } | null = null;
+	let probing: {
+		src: string;
+		reason: FixReason;
+		result: Promise<boolean>;
+	} | null = null;
 
-	async function probe(
-		src: string,
-		el: HTMLVideoElement,
-		reason: TransmuxReason,
-	) {
-		const session = await import("#lib/player/transmux-session.js")
-			.then(({ prepareTransmux }) =>
-				prepareTransmux(src, reason, deps.audioPreference()),
-			)
-			.catch(() => null);
+	async function probe(src: string, el: HTMLVideoElement, reason: FixReason) {
+		const session = await openFixSession(src, reason, deps.audioPreference(), {
+			audioRisky: Boolean(deps.audioRisky?.()),
+			videoBlocked: Boolean(deps.videoCodecBlocked?.()),
+			headers: deps.requestHeaders?.(),
+		});
 		if (!session) {
 			return false;
 		}
@@ -163,7 +212,13 @@ function createSourceFix(
 			session.dispose();
 			return false;
 		}
-		fix = { src, session, resumeAt: el.currentTime };
+		if (active()) {
+			session.dispose();
+			return true;
+		}
+		const resumeAt =
+			el.currentTime > 0 ? el.currentTime : (deps.startTime?.() ?? 0);
+		fix = { src, session, resumeAt };
 		return true;
 	}
 
@@ -176,19 +231,26 @@ function createSourceFix(
 			return active();
 		},
 		/** False when this source can't be fixed, or already runs fixed. */
-		request(reason: TransmuxReason): Promise<boolean> {
+		request(reason: FixReason): Promise<boolean> {
 			const el = deps.video();
 			const src = deps.src();
 			if (!(el && src) || src.toLowerCase().includes(".m3u8") || active()) {
 				return Promise.resolve(false);
 			}
-			if (probing?.src === src) {
+			// Deduplicate identical or already-escalated probes, but never let a
+			// speculative `"probe"` swallow an explicit `"container"`/`"silent"`/`"video"` failure.
+			if (
+				probing?.src === src &&
+				(probing.reason === reason || probing.reason !== "probe")
+			) {
 				return probing.result;
 			}
 			const result = probe(src, el, reason).finally(() => {
-				probing = null;
+				if (probing?.result === result) {
+					probing = null;
+				}
 			});
-			probing = { src, result };
+			probing = { src, reason, result };
 			return result;
 		},
 	};
@@ -274,6 +336,9 @@ export function createPlayerMedia(deps: MediaDeps) {
 			audioTracks = [];
 			activeAudioTrack = -1;
 			preferenceApplied = false;
+			if (deps.videoCodecBlocked?.() && !src.toLowerCase().includes(".m3u8")) {
+				return;
+			}
 			return src.toLowerCase().includes(".m3u8")
 				? attachHls(el, src, hooks)
 				: attachNative(el, src, hooks);

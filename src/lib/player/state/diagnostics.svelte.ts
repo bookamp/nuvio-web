@@ -1,5 +1,5 @@
 import type { AudioPreference } from "#lib/player/transmux-session.js";
-import { createPlayerMedia } from "./media.svelte.ts";
+import { createPlayerMedia, type FixReason } from "./media.svelte.ts";
 import { createProgressReporter } from "./progress.svelte.ts";
 import { createSilentAudioWatch } from "./silent-audio.svelte.ts";
 import type { PlayerTransportState } from "./transport-state.svelte.ts";
@@ -17,12 +17,15 @@ export function createPlaybackDiagnostics(deps: {
 	transport: PlayerTransportState;
 	audioRisky: () => boolean;
 	videoRisky: () => boolean;
+	videoCodecBlocked?: () => boolean;
+	requestHeaders?: () => Record<string, string> | undefined;
+	startTime?: () => number;
 	fatalError: () => string | null;
 	onLoad: () => void;
 	onFatal: (message: string) => void;
 	audioPreference: () => AudioPreference;
-	/** Swaps the source to the in-browser fix : see `media.fix`. */
-	tryFix: (reason: "probe" | "silent") => Promise<boolean>;
+	/** Swaps the source to the in-browser or server fix : see `media.fix`. */
+	tryFix: (reason: FixReason) => Promise<boolean>;
 	onProgress: (position: number, duration: number) => void;
 }) {
 	const media = createPlayerMedia({
@@ -31,6 +34,10 @@ export function createPlaybackDiagnostics(deps: {
 		onLoad: deps.onLoad,
 		onFatal: deps.onFatal,
 		audioPreference: deps.audioPreference,
+		audioRisky: deps.audioRisky,
+		videoCodecBlocked: deps.videoCodecBlocked,
+		requestHeaders: deps.requestHeaders,
+		startTime: deps.startTime,
 	});
 
 	const progress = createProgressReporter({
@@ -61,6 +68,7 @@ export function createPlaybackDiagnostics(deps: {
 		video: deps.video,
 		videoRisky: deps.videoRisky,
 		blocked: () => Boolean(deps.fatalError()),
+		tryFix: () => deps.tryFix("video"),
 	});
 
 	return { media, progress, silentAudio, videoDecode };
