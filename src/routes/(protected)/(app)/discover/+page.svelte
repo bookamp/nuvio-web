@@ -16,8 +16,16 @@
 	import { captureScrollY, restoreScrollY } from "#lib/core/scroll.js";
 	import { streamed } from "#lib/core/stream.svelte.js";
 	import { pageTitle } from "#lib/core/title.svelte.js";
+	import {
+		type CachedDiscoverCatalog,
+		type CachedDiscoverData,
+		readDiscoverCache,
+		writeDiscoverCatalogsCache,
+		writeDiscoverPageCache,
+	} from "#lib/discover/discover-cache.js";
 	import { m } from "#lib/i18n/index.js";
 	import { genreIcon } from "#lib/search/genre-icons.js";
+	import { syncOwner } from "#lib/sync/types.js";
 	import { goto, invalidateAll } from "$app/navigation";
 	import { resolve } from "$app/paths";
 	import { navigating, page } from "$app/state";
@@ -28,13 +36,34 @@
 	let { data } = $props();
 
 	// The catalog list streams in from the load (unawaited) so nav isn't blocked;
-	// `selectedKey` / `genre` are read straight off the URL.
+	// `selectedKey` / `genre` are read straight off the URL. Snapshot + client
+	// cache keep catalogs and previously loaded pages mounted across Back nav so
+	// skeletons never collapse scroll height before restoreScrollY runs.
+	const owner = $derived(
+		data.accountKey && data.profile
+			? syncOwner(data.accountKey, data.profile.profile_index)
+			: null,
+	);
+	let cached = $state<CachedDiscoverData | null>(null);
+	$effect(() => {
+		cached = owner ? readDiscoverCache(owner) : null;
+	});
+
 	const catalogsStream = streamed(
 		() => data.catalogs,
 		[] as Awaited<typeof data.catalogs>,
 	);
-	const catalogs = $derived(catalogsStream.current);
-	const catalogsReady = $derived(catalogsStream.ready);
+	let restoredCatalogs = $state<CachedDiscoverCatalog[] | null>(null);
+	const catalogs = $derived(
+		catalogsStream.ready
+			? catalogsStream.current
+			: (restoredCatalogs ?? cached?.catalogs ?? catalogsStream.current),
+	);
+	const catalogsReady = $derived(
+		catalogsStream.ready ||
+			restoredCatalogs !== null ||
+			(cached?.catalogs?.length ?? 0) > 0,
+	);
 	const selectedKey = $derived(data.selectedKey ?? null);
 	const genre = $derived(data.genre ?? "");
 
@@ -150,18 +179,26 @@
 	// client round trip that can only start once the catalog list has landed
 	// and the selection has been derived here. `null` once ready means the
 	// catalog couldn't be read : the retry state below covers it.
+	const filterKey = $derived(`${selectedKey ?? ""}|${genre}`);
+	const cachedPage = $derived(cached?.pages?.[filterKey] ?? null);
+
 	const firstPageStream = streamed(
 		() => data.firstPage,
 		null as Awaited<typeof data.firstPage>,
 	);
 	const firstPage = $derived(firstPageStream.current);
 	let restoredFirstPage = $state<MetaPreview[] | null>(null);
-	const baseMetas = $derived(firstPage?.metas ?? restoredFirstPage ?? []);
+	const baseMetas = $derived(
+		firstPage?.metas ?? restoredFirstPage ?? cachedPage?.firstPageMetas ?? [],
+	);
 	const loadingFirst = $derived(
-		!firstPageStream.ready && restoredFirstPage === null,
+		!firstPageStream.ready && restoredFirstPage === null && cachedPage === null,
 	);
 	const firstPageFailed = $derived(
-		firstPageStream.ready && firstPage === null && restoredFirstPage === null,
+		firstPageStream.ready &&
+			firstPage === null &&
+			restoredFirstPage === null &&
+			cachedPage === null,
 	);
 
 	let more = $state<MetaPreview[]>([]);
@@ -169,8 +206,7 @@
 	let exhausted = $state(false);
 
 	// Reset appended pages only when the active catalog / genre actually changes,
-	// so snapshot-restored items survive Back navigation.
-	const filterKey = $derived(`${selectedKey ?? ""}|${genre}`);
+	// hydrating from the device cache when returning to a recently viewed slice.
 	let activeFilterKey = $state(
 		untrack(() => `${data.selectedKey ?? ""}|${data.genre ?? ""}`),
 	);
@@ -178,13 +214,45 @@
 		if (filterKey !== activeFilterKey) {
 			activeFilterKey = filterKey;
 			restoredFirstPage = null;
-			more = [];
-			exhausted = false;
+			const nextOwner = owner;
+			const pageCache = nextOwner
+				? untrack(
+						() => readDiscoverCache(nextOwner)?.pages?.[filterKey] ?? null,
+					)
+				: null;
+			more = pageCache?.more ?? [];
+			exhausted = pageCache?.exhausted ?? false;
+		}
+	});
+
+	// Keep the device cache synced once fresh server streams arrive.
+	$effect(() => {
+		if (owner && catalogsStream.ready && catalogsStream.current.length > 0) {
+			const nextCatalogs = $state.snapshot(catalogsStream.current);
+			const nextOwner = owner;
+			untrack(() => writeDiscoverCatalogsCache(nextOwner, nextCatalogs));
+		}
+	});
+	$effect(() => {
+		if (owner && firstPageStream.ready && firstPage !== null) {
+			const nextOwner = owner;
+			const key = filterKey;
+			const first = $state.snapshot(firstPage.metas);
+			const extra = $state.snapshot(more);
+			const done = exhausted;
+			untrack(() =>
+				writeDiscoverPageCache(nextOwner, key, {
+					firstPageMetas: first,
+					more: extra,
+					exhausted: done,
+				}),
+			);
 		}
 	});
 
 	interface DiscoverSnapshot {
 		key: string;
+		catalogs: CachedDiscoverCatalog[];
 		firstPageMetas: MetaPreview[];
 		more: MetaPreview[];
 		exhausted: boolean;
@@ -194,8 +262,9 @@
 	export const snapshot: Snapshot<DiscoverSnapshot> = {
 		capture: () => ({
 			key: filterKey,
-			firstPageMetas: baseMetas,
-			more,
+			catalogs: $state.snapshot(catalogs),
+			firstPageMetas: $state.snapshot(baseMetas),
+			more: $state.snapshot(more),
 			exhausted,
 			scrollY: captureScrollY(),
 		}),
@@ -204,6 +273,7 @@
 				return;
 			}
 			activeFilterKey = saved.key;
+			restoredCatalogs = saved.catalogs ?? null;
 			restoredFirstPage = saved.firstPageMetas;
 			more = saved.more;
 			exhausted = saved.exhausted;
