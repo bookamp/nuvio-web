@@ -358,4 +358,36 @@ describe("buildRegistry", () => {
 			rows.map((_, index) => `a${index}`),
 		);
 	});
+
+	it("detects person meta providers such as AIOMetadata", () => {
+		const regular = manifest({ id: "cinemeta", types: ["movie", "series"] });
+		const aio = manifest({
+			id: "aio-metadata",
+			types: ["movie", "series", "person"],
+			idPrefixes: ["tmdb:", "tt"],
+		});
+		const withoutPerson = new AddonRegistry([
+			{
+				url: "https://a.test/manifest.json",
+				name: "Cinemeta",
+				enabled: true,
+				sortOrder: 0,
+				baseUrl: "https://a.test",
+				manifest: regular,
+			},
+		]);
+		const withPerson = new AddonRegistry([
+			...withoutPerson.addons,
+			{
+				url: "https://b.test/manifest.json",
+				name: "AIOMetadata",
+				enabled: true,
+				sortOrder: 1,
+				baseUrl: "https://b.test",
+				manifest: aio,
+			},
+		]);
+		expect(withoutPerson.hasMetaProvider("person")).toBe(false);
+		expect(withPerson.hasMetaProvider("person")).toBe(true);
+	});
 });

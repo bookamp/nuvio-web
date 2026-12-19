@@ -3,7 +3,6 @@ import { getLocale } from "#lib/i18n/index.js";
 import { pinnedFetch } from "#lib/server/safe-fetch.js";
 import { CACHE } from "#lib/services/index.js";
 import { pullPersonDetail } from "#lib/watch/person-data.js";
-import { NUVIO_TMDB_API_KEY } from "$app/env/private";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = ({ params, url, locals, parent }) => {
@@ -11,10 +10,19 @@ export const load: PageServerLoad = ({ params, url, locals, parent }) => {
 	const hintName = url.searchParams.get("name")?.trim() || null;
 	const preferCrew = url.searchParams.get("preferCrew") === "1";
 
-	const person = Promise.all([
+	const addonsAndShell = Promise.all([
 		getAddonClient().catch(() => null),
 		parent().catch(() => null),
-	])
+	]);
+
+	const personStatus = addonsAndShell.then(([addons, shell]) => ({
+		tmdbConfigured: Boolean(shell?.ui?.tmdbApiKey?.trim()),
+		hasPersonAddon: Boolean(
+			addons?.registry.hasMetaProvider("person", "tmdb:1"),
+		),
+	}));
+
+	const person = addonsAndShell
 		.then(([addons, shell]) =>
 			pullPersonDetail({
 				id,
@@ -24,7 +32,7 @@ export const load: PageServerLoad = ({ params, url, locals, parent }) => {
 					client: addons?.client ?? null,
 					cache: locals.services.get(CACHE),
 					fetchImpl: pinnedFetch,
-					tmdbApiKey: shell?.ui?.tmdbApiKey || NUVIO_TMDB_API_KEY,
+					tmdbApiKey: shell?.ui?.tmdbApiKey?.trim() ?? "",
 					language: getLocale(),
 				},
 			}),
@@ -36,5 +44,6 @@ export const load: PageServerLoad = ({ params, url, locals, parent }) => {
 		hintName,
 		preferCrew,
 		person,
+		personStatus,
 	};
 };

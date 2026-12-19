@@ -1282,6 +1282,9 @@
 	"person_no_credits": "No se encontraron películas ni series.",
 	"person_not_found": "Persona no encontrada",
 	"person_not_found_body": "No se pudo cargar el perfil ni la filmografía de {name}.",
+	"person_tmdb_alert_action": "Abrir Integraciones",
+	"person_tmdb_alert_body": "Configura una clave API de TMDB en Ajustes → Integraciones (o instala un complemento de metadatos compatible con personas como AIOMetadata) para activar la búsqueda de actores y filmografías completas.",
+	"person_tmdb_alert_title": "Clave API de TMDB no configurada",
 	"person_view_profile": "Ver filmografía",
 	"search_people": "Personas"
 }

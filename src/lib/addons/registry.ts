@@ -226,6 +226,11 @@ export class AddonRegistry {
 			addonServes(addon.manifest, resource, type, id),
 		);
 	}
+
+	/** Whether any installed addon can serve `meta` for `type` (e.g. AIOMetadata `person`). */
+	hasMetaProvider(type: string, id = "tmdb:1"): boolean {
+		return this.providersFor("meta", type, id).length > 0;
+	}
 }
 
 // Same cap as the resource fan-out in `client.ts`: a profile with a dozen

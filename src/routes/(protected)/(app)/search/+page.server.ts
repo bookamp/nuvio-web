@@ -7,7 +7,6 @@ import { getLocale } from "#lib/i18n/index.js";
 import { pinnedFetch } from "#lib/server/safe-fetch.js";
 import { CACHE } from "#lib/services/index.js";
 import { pullPersonDetail, searchPeople } from "#lib/watch/person-data.js";
-import { NUVIO_TMDB_API_KEY } from "$app/env/private";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = ({ url, locals, parent }) => {
@@ -15,30 +14,46 @@ export const load: PageServerLoad = ({ url, locals, parent }) => {
 
 	const results = term ? searchAllCatalogs(term).catch(() => null) : null;
 
-	const personDeps = term
+	const addonsAndShell = term
 		? Promise.all([
 				getAddonClient().catch(() => null),
 				parent().catch(() => null),
-			]).then(([addons, shell]) => ({
-				client: addons?.client ?? null,
-				cache: locals.services.get(CACHE),
-				fetchImpl: pinnedFetch,
-				tmdbApiKey: shell?.ui?.tmdbApiKey || NUVIO_TMDB_API_KEY,
-				language: getLocale(),
-			}))
+			])
 		: null;
 
+	const personStatus =
+		addonsAndShell === null
+			? null
+			: addonsAndShell.then(([addons, shell]) => ({
+					tmdbConfigured: Boolean(shell?.ui?.tmdbApiKey?.trim()),
+					hasPersonAddon: Boolean(
+						addons?.registry.hasMetaProvider("person", "tmdb:1"),
+					),
+				}));
+
+	const personDeps =
+		addonsAndShell === null
+			? null
+			: addonsAndShell.then(([addons, shell]) => ({
+					client: addons?.client ?? null,
+					cache: locals.services.get(CACHE),
+					fetchImpl: pinnedFetch,
+					tmdbApiKey: shell?.ui?.tmdbApiKey?.trim() ?? "",
+					language: getLocale(),
+				}));
+
 	const people =
-		term && personDeps
-			? personDeps.then((deps) => searchPeople(term, deps)).catch(() => [])
-			: null;
+		personDeps === null
+			? null
+			: personDeps.then((deps) => searchPeople(term, deps)).catch(() => []);
 
 	// When catalog search finds no titles (e.g. clicking or searching an actor's
 	// name like "Ornella Muti"), pull the top matching person's full bio and
 	// filmography inline so `/search?q=...` renders them immediately.
 	const featuredPerson =
-		term && results && people && personDeps
-			? Promise.all([results, people, personDeps])
+		results === null || people === null || personDeps === null
+			? null
+			: Promise.all([results, people, personDeps])
 					.then(([catalogResult, peopleHits, deps]) => {
 						if (
 							catalogResult === null ||
@@ -54,8 +69,7 @@ export const load: PageServerLoad = ({ url, locals, parent }) => {
 							deps,
 						});
 					})
-					.catch(() => null)
-			: null;
+					.catch(() => null);
 
 	// Both are streamed (unawaited) so typing stays responsive and navigation
 	// never blocks on an addon. Resolving them here rather than in client
@@ -67,6 +81,7 @@ export const load: PageServerLoad = ({ url, locals, parent }) => {
 		results,
 		people,
 		featuredPerson,
+		personStatus,
 		// Fallback rows for an empty query, or a query that matched nothing.
 		browseRows: homeCatalogRows().catch(() => []),
 	};

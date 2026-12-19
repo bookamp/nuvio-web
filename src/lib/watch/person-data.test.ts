@@ -194,4 +194,46 @@ describe("person-data", () => {
 		expect(detail?.movieCredits[0]?.roleLabel).toBe("Director");
 		expect(detail?.movieCredits[1]?.roleLabel).toBe("Greg");
 	});
+
+	it("resolves full person details and filmography from an addon like AIOMetadata without a TMDB key", async () => {
+		const getMeta = vi.fn(async () => ({
+			addon: { manifest: { id: "aio-metadata", name: "AIOMetadata" } },
+			meta: {
+				id: "tmdb:500",
+				type: "person",
+				name: "Tom Cruise",
+				description: "American actor and producer.",
+				poster: "https://image.tmdb.org/t/p/h632/tom.jpg",
+				birthday: "1962-07-03",
+				birthPlace: "Syracuse, New York, USA",
+				ids: { tmdb: "500", imdb: "nm0000129" },
+				credits: [
+					{
+						id: "tt1745960",
+						type: "movie",
+						name: "Top Gun: Maverick",
+						year: "2022",
+						roleLabel: "Capt. Pete 'Maverick' Mitchell",
+						creditKind: "cast" as const,
+					},
+				],
+			},
+		}));
+
+		const detail = await pullPersonDetail({
+			id: "tmdb:500",
+			deps: {
+				client: { getMeta } as never,
+				tmdbApiKey: "",
+				cache: new MemoryCache(),
+			},
+		});
+
+		expect(getMeta).toHaveBeenCalledWith("person", "tmdb:500");
+		expect(detail?.name).toBe("Tom Cruise");
+		expect(detail?.placeOfBirth).toBe("Syracuse, New York, USA");
+		expect(detail?.movieCredits.map((m) => m.name)).toEqual([
+			"Top Gun: Maverick",
+		]);
+	});
 });

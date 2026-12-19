@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EmptyState from "#lib/components/feedback/empty-state.svelte";
+	import TmdbKeyAlert from "#lib/components/feedback/tmdb-key-alert.svelte";
 	import MediaGrid from "#lib/components/media/grid.svelte";
 	import PersonProfile from "#lib/components/media/person-profile.svelte";
 	import { streamed } from "#lib/core/stream.svelte.js";
@@ -14,11 +15,25 @@
 		null as Awaited<typeof data.person>,
 	);
 	const person = $derived(personStream.current);
+	const personStatusStream = streamed(
+		() => data.personStatus,
+		null as Awaited<typeof data.personStatus> | null,
+	);
+	const personStatus = $derived(personStatusStream.current);
 	const loading = $derived(!personStream.ready);
 	const fallbackName = $derived(
 		data.hintName ??
 			parsePersonRouteId(data.id).name ??
 			m.person_title_fallback(),
+	);
+	const showTmdbAlert = $derived(
+		personStatusStream.ready &&
+			personStatus !== null &&
+			!personStatus.tmdbConfigured &&
+			(!person ||
+				(!personStatus.hasPersonAddon &&
+					person.movieCredits.length === 0 &&
+					person.tvCredits.length === 0)),
 	);
 
 	$effect(() => {
@@ -45,10 +60,20 @@
 		<MediaGrid items={[]} loading skeletonCount={12} />
 	</div>
 {:else if person}
-	<PersonProfile {person} preferCrew={data.preferCrew} />
+	<div class="flex flex-col gap-6">
+		{#if showTmdbAlert}
+			<TmdbKeyAlert />
+		{/if}
+		<PersonProfile {person} preferCrew={data.preferCrew} />
+	</div>
 {:else}
-	<EmptyState
-		title={m.person_not_found()}
-		description={m.person_not_found_body({ name: fallbackName })}
-	/>
+	<div class="flex flex-col gap-6">
+		{#if showTmdbAlert}
+			<TmdbKeyAlert />
+		{/if}
+		<EmptyState
+			title={m.person_not_found()}
+			description={m.person_not_found_body({ name: fallbackName })}
+		/>
+	</div>
 {/if}

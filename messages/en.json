@@ -1282,6 +1282,9 @@
 	"person_no_credits": "No movie or series credits found.",
 	"person_not_found": "Person not found",
 	"person_not_found_body": "No profile or credits could be loaded for {name}.",
+	"person_tmdb_alert_action": "Open Integrations",
+	"person_tmdb_alert_body": "Set a TMDB API key in Settings → Integrations (or install a person-capable metadata addon such as AIOMetadata) to enable actor search and full filmographies.",
+	"person_tmdb_alert_title": "TMDB API key not set",
 	"person_view_profile": "View filmography",
 	"search_people": "People"
 }
