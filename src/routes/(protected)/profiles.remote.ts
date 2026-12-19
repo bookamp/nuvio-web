@@ -15,6 +15,11 @@ const MAX_PROFILES = 6;
 
 const redirectTo = v.optional(v.string(), "");
 const profilePin = v.optional(v.string(), "");
+const pinCode = v.pipe(
+	v.string(),
+	v.trim(),
+	v.regex(/^\d{4,8}$/, () => m.profiles_pin_format()),
+);
 
 // The picker's "remember" switch: "1" or "", and remembered when the field is absent.
 const rememberChoice = v.pipe(
@@ -207,6 +212,112 @@ export const updateProfile = form(
 		await forgetCachedProfiles(locals);
 		if (nextUsesPrimary !== target.uses_primary_addons) {
 			invalidateRegistry();
+		}
+		redirect(303, resolve("profiles"));
+	},
+);
+
+function mapManagePinError(res: {
+	ok: boolean;
+	reason?: "invalid_pin" | "locked" | "unsupported";
+	retryAfterSeconds: number;
+}): string | null {
+	if (res.ok) {
+		return null;
+	}
+	if (res.reason === "locked") {
+		return m.profiles_pin_locked_retry({
+			seconds: String(Math.max(1, res.retryAfterSeconds)),
+		});
+	}
+	if (res.reason === "unsupported") {
+		return m.profiles_pin_manage_unsupported();
+	}
+	return m.profiles_pin_invalid();
+}
+
+export const setProfilePin = form(
+	v.object({
+		profileId: profileIndex,
+		currentPin: profilePin,
+		newPin: pinCode,
+		confirmPin: profilePin,
+	}),
+	async ({ profileId, currentPin, newPin, confirmPin }, issue) => {
+		if (newPin !== confirmPin.trim()) {
+			invalid(issue.confirmPin(m.profiles_pin_mismatch()));
+		}
+		const { locals } = getRequestEvent();
+		const existing = await locals.nuvio.profiles.list();
+		const target = existing.find(
+			(profile) => profile.profile_index === profileId,
+		);
+		if (!target) {
+			invalid(issue.newPin(m.profiles_error_gone()));
+		}
+		const trimmedCurrent = currentPin.trim();
+		if (target.pin_enabled && !trimmedCurrent) {
+			invalid(issue.currentPin(m.profiles_pin_current_required()));
+		}
+		let result: Awaited<ReturnType<typeof locals.nuvio.profiles.setPin>>;
+		try {
+			result = await locals.nuvio.profiles.setPin(
+				profileId,
+				newPin,
+				target.pin_enabled ? trimmedCurrent : null,
+			);
+		} catch {
+			invalid(issue.newPin(m.profiles_pin_manage_failed()));
+		}
+		const message = mapManagePinError(result);
+		if (message) {
+			if (result.reason === "unsupported") {
+				invalid(issue.newPin(message));
+			}
+			invalid(issue.currentPin(message));
+		}
+		await forgetCachedProfiles(locals);
+		if (locals.profileId === profileId) {
+			locals.services.get(SESSION).writeProfileId(profileId, false, true);
+		}
+		redirect(303, resolve("profiles"));
+	},
+);
+
+export const clearProfilePin = form(
+	v.object({
+		profileId: profileIndex,
+		currentPin: profilePin,
+	}),
+	async ({ profileId, currentPin }, issue) => {
+		const { locals } = getRequestEvent();
+		const existing = await locals.nuvio.profiles.list();
+		const target = existing.find(
+			(profile) => profile.profile_index === profileId,
+		);
+		if (!target) {
+			redirect(303, resolve("profiles"));
+		}
+		const trimmedCurrent = currentPin.trim();
+		if (target.pin_enabled && !trimmedCurrent) {
+			invalid(issue.currentPin(m.profiles_pin_current_required()));
+		}
+		let result: Awaited<ReturnType<typeof locals.nuvio.profiles.clearPin>>;
+		try {
+			result = await locals.nuvio.profiles.clearPin(
+				profileId,
+				target.pin_enabled ? trimmedCurrent : null,
+			);
+		} catch {
+			invalid(issue.currentPin(m.profiles_pin_manage_failed()));
+		}
+		const message = mapManagePinError(result);
+		if (message) {
+			invalid(issue.currentPin(message));
+		}
+		await forgetCachedProfiles(locals);
+		if (locals.profileId === profileId) {
+			locals.services.get(SESSION).writeProfileId(profileId, false, false);
 		}
 		redirect(303, resolve("profiles"));
 	},

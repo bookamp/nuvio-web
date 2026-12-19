@@ -9,6 +9,7 @@ import type {
 	HomeCatalogSettings,
 	LibraryDeltaEvent,
 	LibraryItem,
+	ManageProfilePinResult,
 	NuvioApiErrorBody,
 	NuvioUser,
 	Profile,
@@ -342,7 +343,51 @@ export class NuvioClient {
 				throw err;
 			}
 		},
+		setPin: (
+			profileId: number,
+			pin: string,
+			currentPin?: string | null,
+		): Promise<ManageProfilePinResult> =>
+			this.#managePin("set_profile_pin", {
+				p_profile_id: profileId,
+				p_pin: pin,
+				p_current_pin: currentPin ?? null,
+			}),
+		clearPin: (
+			profileId: number,
+			currentPin?: string | null,
+		): Promise<ManageProfilePinResult> =>
+			this.#managePin("clear_profile_pin", {
+				p_profile_id: profileId,
+				p_current_pin: currentPin ?? null,
+			}),
 	};
+
+	async #managePin(
+		rpcName: "set_profile_pin" | "clear_profile_pin",
+		params: Record<string, unknown>,
+	): Promise<ManageProfilePinResult> {
+		try {
+			await this.http<unknown>(`${this.baseUrl}/rest/v1/rpc/${rpcName}`, {
+				method: "POST",
+				body: JSON.stringify(params),
+			});
+			return { ok: true, retryAfterSeconds: 0 };
+		} catch (err) {
+			if (err instanceof NuvioApiError) {
+				if (err.status === 429) {
+					return { ok: false, reason: "locked", retryAfterSeconds: 60 };
+				}
+				if (err.status === 404) {
+					return { ok: false, reason: "unsupported", retryAfterSeconds: 0 };
+				}
+				if (err.status === 400 || err.status === 401 || err.status === 403) {
+					return { ok: false, reason: "invalid_pin", retryAfterSeconds: 0 };
+				}
+			}
+			throw err;
+		}
+	}
 
 	// Addons
 

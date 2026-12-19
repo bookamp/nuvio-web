@@ -36,6 +36,8 @@ const { session, profiles, event } = vi.hoisted(() => {
 		replace: vi.fn(),
 		deleteData: vi.fn(),
 		verifyPin: vi.fn(),
+		setPin: vi.fn(),
+		clearPin: vi.fn(),
 	};
 	return {
 		session,
@@ -84,6 +86,8 @@ const selectProfile = profileForms.selectProfile as unknown as FormHandler;
 const createProfile = profileForms.createProfile as unknown as FormHandler;
 const updateProfile = profileForms.updateProfile as unknown as FormHandler;
 const deleteProfile = profileForms.deleteProfile as unknown as FormHandler;
+const setProfilePin = profileForms.setProfilePin as unknown as FormHandler;
+const clearProfilePin = profileForms.clearProfilePin as unknown as FormHandler;
 
 function profile(index: number, over: Record<string, unknown> = {}) {
 	return {
@@ -106,6 +110,8 @@ beforeEach(() => {
 	profiles.replace.mockReset().mockResolvedValue(undefined);
 	profiles.deleteData.mockReset().mockResolvedValue(undefined);
 	profiles.verifyPin.mockReset();
+	profiles.setPin.mockReset();
+	profiles.clearPin.mockReset();
 	event.locals.profileId = null;
 	event.locals.pinVerified = false;
 	userData.clearProfile.mockReset();
@@ -376,5 +382,84 @@ describe("deleteProfile", () => {
 				msg: expect.stringContaining("at least one"),
 			},
 		});
+	});
+});
+
+describe("setProfilePin & clearProfilePin", () => {
+	it("sets a new PIN on an unlocked profile and updates the active session", async () => {
+		profiles.list.mockResolvedValue([profile(1), profile(2)]);
+		profiles.setPin.mockResolvedValue({ ok: true, retryAfterSeconds: 0 });
+		event.locals.profileId = 2;
+
+		await expect(
+			setProfilePin(
+				{ profileId: 2, currentPin: "", newPin: "1234", confirmPin: "1234" },
+				issue,
+			),
+		).rejects.toMatchObject({ location: "profiles" });
+
+		expect(profiles.setPin).toHaveBeenCalledWith(2, "1234", null);
+		expect(session.writeProfileId).toHaveBeenCalledWith(2, false, true);
+		event.locals.profileId = null;
+	});
+
+	it("rejects mismatched confirmation or missing current PIN when already locked", async () => {
+		profiles.list.mockResolvedValue([
+			profile(1),
+			profile(2, { pin_enabled: true }),
+		]);
+
+		await expect(
+			setProfilePin(
+				{
+					profileId: 2,
+					currentPin: "1234",
+					newPin: "5678",
+					confirmPin: "9999",
+				},
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "confirmPin" } });
+
+		await expect(
+			setProfilePin(
+				{ profileId: 2, currentPin: "", newPin: "5678", confirmPin: "5678" },
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "currentPin" } });
+		expect(profiles.setPin).not.toHaveBeenCalled();
+	});
+
+	it("clears an existing PIN after verifying the current PIN", async () => {
+		profiles.list.mockResolvedValue([
+			profile(1),
+			profile(2, { pin_enabled: true }),
+		]);
+		profiles.clearPin.mockResolvedValue({ ok: true, retryAfterSeconds: 0 });
+		event.locals.profileId = 2;
+
+		await expect(
+			clearProfilePin({ profileId: 2, currentPin: "1234" }, issue),
+		).rejects.toMatchObject({ location: "profiles" });
+
+		expect(profiles.clearPin).toHaveBeenCalledWith(2, "1234");
+		expect(session.writeProfileId).toHaveBeenCalledWith(2, false, false);
+		event.locals.profileId = null;
+	});
+
+	it("reports invalid current PIN when clearProfilePin rejects", async () => {
+		profiles.list.mockResolvedValue([
+			profile(1),
+			profile(2, { pin_enabled: true }),
+		]);
+		profiles.clearPin.mockResolvedValue({
+			ok: false,
+			reason: "invalid_pin",
+			retryAfterSeconds: 0,
+		});
+
+		await expect(
+			clearProfilePin({ profileId: 2, currentPin: "0000" }, issue),
+		).rejects.toMatchObject({ payload: { field: "currentPin" } });
 	});
 });

@@ -24,6 +24,7 @@
 		selectProfile,
 		updateProfile,
 	} from "../profiles.remote.ts";
+	import ProfilePinSection from "./profile-pin-section.svelte";
 
 	pageTitle.set(m.profiles_title());
 
@@ -484,6 +485,10 @@
 					</Button>
 				</Dialog.Footer>
 			</form>
+
+			{#key editing.profile_index}
+				<ProfilePinSection profile={editing} />
+			{/key}
 
 			{#if editing.profile_index !== 1 && (data.profiles?.length ?? 0) > 1}
 				<div class="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">

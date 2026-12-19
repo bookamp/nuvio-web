@@ -80,6 +80,12 @@ export interface VerifyProfilePinResult {
 	retryAfterSeconds: number;
 }
 
+export interface ManageProfilePinResult {
+	ok: boolean;
+	reason?: "invalid_pin" | "locked" | "unsupported";
+	retryAfterSeconds: number;
+}
+
 // Addons
 
 export type Addon = Row<Api.ListAddonsResponse>;
