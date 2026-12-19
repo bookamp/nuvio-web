@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	avcCodecString,
 	buildFfmpegArgs,
 	buildProbeInfo,
 	formatFfmpegHeaders,
+	resolveServerTranscodeEnabled,
 } from "./transcode.ts";
 
 describe("avcCodecString", () => {
@@ -151,5 +152,33 @@ describe("buildFfmpegArgs", () => {
 		expect(args).toContain("-c:a");
 		expect(args).toContain("aac");
 		expect(args).toContain("frag_keyframe+empty_moov+default_base_moof");
+	});
+});
+
+describe("resolveServerTranscodeEnabled", () => {
+	it("stays disabled when NUVIO_SERVER_TRANSCODE is false even if ffmpeg exists", () => {
+		const warn = vi.fn();
+		const hasBinaries = vi.fn(() => true);
+		expect(resolveServerTranscodeEnabled(false, { warn }, hasBinaries)).toBe(
+			false,
+		);
+		expect(hasBinaries).not.toHaveBeenCalled();
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it("warns and disables transcoding when enabled without ffmpeg/ffprobe on PATH", () => {
+		const warn = vi.fn();
+		expect(resolveServerTranscodeEnabled(true, { warn }, () => false)).toBe(
+			false,
+		);
+		expect(warn).toHaveBeenCalledOnce();
+	});
+
+	it("enables transcoding when NUVIO_SERVER_TRANSCODE is true and binaries exist", () => {
+		const warn = vi.fn();
+		expect(resolveServerTranscodeEnabled(true, { warn }, () => true)).toBe(
+			true,
+		);
+		expect(warn).not.toHaveBeenCalled();
 	});
 });

@@ -1,9 +1,44 @@
-import { type ChildProcessByStdio, spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import type { Readable } from "node:stream";
 import { safeRequestHeaders } from "#lib/core/request-headers.js";
 import { audioTrackLabel, transmuxMime } from "#lib/player/transmux.js";
 import { pinnedFetch, safeFetch } from "./safe-fetch.ts";
+
+/** Returns true when both `ffmpeg` and `ffprobe` are executable on `PATH`. */
+export function probeFfmpegBinaries(): boolean {
+	for (const binary of ["ffmpeg", "ffprobe"] as const) {
+		const result = spawnSync(binary, ["-version"], {
+			stdio: "ignore",
+			timeout: 3000,
+		});
+		if (result.error || result.status !== 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Server-side transcoding requires explicit opt-in via `NUVIO_SERVER_TRANSCODE=true`
+ * and working `ffmpeg`/`ffprobe` binaries on the host.
+ */
+export function resolveServerTranscodeEnabled(
+	envEnabled: boolean,
+	logger?: { warn: (message: string) => void },
+	hasBinaries: () => boolean = probeFfmpegBinaries,
+): boolean {
+	if (!envEnabled) {
+		return false;
+	}
+	if (!hasBinaries()) {
+		logger?.warn(
+			"NUVIO_SERVER_TRANSCODE is enabled, but ffmpeg/ffprobe were not found on PATH; disabling server transcoding.",
+		);
+		return false;
+	}
+	return true;
+}
 
 const PROBE_TIMEOUT_MS = 15_000;
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000;

@@ -1,10 +1,13 @@
 import { error } from "@sveltejs/kit";
 import { m } from "#lib/i18n/index.js";
 import { openTranscodeStream, transcodeStore } from "#lib/server/transcode.js";
-import { LOGGER } from "#lib/services/index.js";
+import { LOGGER, SERVER_TRANSCODE } from "#lib/services/index.js";
 import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = ({ params, url, request, locals }) => {
+	if (!locals.services.get(SERVER_TRANSCODE)) {
+		error(404, m.error_not_found());
+	}
 	if (!locals.session) {
 		error(401, m.error_download_sign_in());
 	}

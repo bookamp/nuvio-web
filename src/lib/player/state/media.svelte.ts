@@ -26,6 +26,7 @@ interface MediaDeps {
 	/** The track to start on, applied once a source shows more than one. */
 	audioPreference: () => AudioPreference;
 	audioRisky?: () => boolean;
+	serverTranscodeEnabled?: () => boolean;
 	videoCodecBlocked?: () => boolean;
 	requestHeaders?: () => Record<string, string> | undefined;
 	startTime?: () => number;
@@ -143,36 +144,49 @@ interface AudioFix {
 	resumeAt: number;
 }
 
-async function openFixSession(
+export async function openFixSession(
 	src: string,
 	reason: FixReason,
 	preference: AudioPreference,
 	options: {
 		audioRisky: boolean;
+		serverTranscodeEnabled: boolean;
 		videoBlocked: boolean;
 		headers?: Record<string, string>;
+		prepareInBrowser?: typeof import("#lib/player/transmux-session.js").prepareTransmux;
+		prepareOnServer?: typeof import("#lib/player/server-transcode-session.js").prepareServerTranscode;
 	},
 ): Promise<FixSession | null> {
 	if (reason !== "video" && !options.videoBlocked) {
-		const transmux = await import("#lib/player/transmux-session.js")
-			.then(({ prepareTransmux }) => prepareTransmux(src, reason, preference))
-			.catch(() => null);
+		const transmux = await (options.prepareInBrowser
+			? Promise.resolve(options.prepareInBrowser(src, reason, preference))
+			: import("#lib/player/transmux-session.js").then(({ prepareTransmux }) =>
+					prepareTransmux(src, reason, preference),
+				)
+		).catch(() => null);
 		if (transmux) {
 			return transmux;
 		}
 	}
+	if (!options.serverTranscodeEnabled) {
+		return null;
+	}
 	if (reason === "probe" && !options.audioRisky && !options.videoBlocked) {
 		return null;
 	}
-	return import("#lib/player/server-transcode-session.js")
-		.then(({ prepareServerTranscode }) =>
-			prepareServerTranscode(src, preference, {
-				headers: options.headers,
-				forceVideoTranscode: reason === "video" || options.videoBlocked,
-				forceAudioTranscode: reason === "silent",
-			}),
-		)
-		.catch(() => null);
+	const serverOpts = {
+		headers: options.headers,
+		forceVideoTranscode: reason === "video" || options.videoBlocked,
+		forceAudioTranscode: reason === "silent",
+	};
+	return (
+		options.prepareOnServer
+			? Promise.resolve(options.prepareOnServer(src, preference, serverOpts))
+			: import("#lib/player/server-transcode-session.js").then(
+					({ prepareServerTranscode }) =>
+						prepareServerTranscode(src, preference, serverOpts),
+				)
+	).catch(() => null);
 }
 
 /**
@@ -187,6 +201,7 @@ function createSourceFix(
 		| "video"
 		| "audioPreference"
 		| "audioRisky"
+		| "serverTranscodeEnabled"
 		| "videoCodecBlocked"
 		| "requestHeaders"
 		| "startTime"
@@ -200,9 +215,12 @@ function createSourceFix(
 	} | null = null;
 
 	async function probe(src: string, el: HTMLVideoElement, reason: FixReason) {
+		const serverTranscodeEnabled = Boolean(deps.serverTranscodeEnabled?.());
 		const session = await openFixSession(src, reason, deps.audioPreference(), {
 			audioRisky: Boolean(deps.audioRisky?.()),
-			videoBlocked: Boolean(deps.videoCodecBlocked?.()),
+			serverTranscodeEnabled,
+			videoBlocked:
+				serverTranscodeEnabled && Boolean(deps.videoCodecBlocked?.()),
 			headers: deps.requestHeaders?.(),
 		});
 		if (!session) {
@@ -336,7 +354,11 @@ export function createPlayerMedia(deps: MediaDeps) {
 			audioTracks = [];
 			activeAudioTrack = -1;
 			preferenceApplied = false;
-			if (deps.videoCodecBlocked?.() && !src.toLowerCase().includes(".m3u8")) {
+			if (
+				deps.serverTranscodeEnabled?.() &&
+				deps.videoCodecBlocked?.() &&
+				!src.toLowerCase().includes(".m3u8")
+			) {
 				return;
 			}
 			return src.toLowerCase().includes(".m3u8")

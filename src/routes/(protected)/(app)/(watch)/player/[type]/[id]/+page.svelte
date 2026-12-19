@@ -273,8 +273,11 @@
 	const codecBlocked = $derived(
 		browserCanPlayCodec(videoCodec) === "unsupported",
 	);
+	const canServerTranscode = $derived(Boolean(data.serverTranscodeEnabled));
 	const desktopMpvAvailable = Boolean(desktopEngine() || desktopMpv());
-	const browserBlocked = $derived(codecBlocked && desktopMpvAvailable);
+	const browserBlocked = $derived(
+		canServerTranscode ? codecBlocked && desktopMpvAvailable : codecBlocked,
+	);
 
 	// Settings send streams to an external app : the not-playable screen then
 	// offers the handoff instead of mounting <video>.
@@ -791,7 +794,8 @@
         }}
         {audioRisky}
         videoRisky={videoCodec !== null}
-        videoCodecBlocked={codecBlocked}
+        serverTranscodeEnabled={canServerTranscode}
+        videoCodecBlocked={canServerTranscode && codecBlocked}
         requestHeaders={offlineSrc ? undefined : active?.requestHeaders}
         externalUrl={active?.url ?? active?.externalUrl ?? null}
         introStart={segments?.intro?.start ?? null}

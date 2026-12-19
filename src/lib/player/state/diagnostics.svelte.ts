@@ -17,6 +17,7 @@ export function createPlaybackDiagnostics(deps: {
 	transport: PlayerTransportState;
 	audioRisky: () => boolean;
 	videoRisky: () => boolean;
+	serverTranscodeEnabled?: () => boolean;
 	videoCodecBlocked?: () => boolean;
 	requestHeaders?: () => Record<string, string> | undefined;
 	startTime?: () => number;
@@ -35,6 +36,7 @@ export function createPlaybackDiagnostics(deps: {
 		onFatal: deps.onFatal,
 		audioPreference: deps.audioPreference,
 		audioRisky: deps.audioRisky,
+		serverTranscodeEnabled: deps.serverTranscodeEnabled,
 		videoCodecBlocked: deps.videoCodecBlocked,
 		requestHeaders: deps.requestHeaders,
 		startTime: deps.startTime,
@@ -68,7 +70,10 @@ export function createPlaybackDiagnostics(deps: {
 		video: deps.video,
 		videoRisky: deps.videoRisky,
 		blocked: () => Boolean(deps.fatalError()),
-		tryFix: () => deps.tryFix("video"),
+		tryFix: () =>
+			deps.serverTranscodeEnabled?.()
+				? deps.tryFix("video")
+				: Promise.resolve(false),
 	});
 
 	return { media, progress, silentAudio, videoDecode };

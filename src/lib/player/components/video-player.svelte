@@ -63,6 +63,7 @@
 		onPlaybackSettings,
 		audioRisky = false,
 		videoRisky = false,
+		serverTranscodeEnabled = false,
 		videoCodecBlocked = false,
 		requestHeaders,
 		externalUrl = null,
@@ -186,6 +187,7 @@
 			transport,
 			audioRisky: () => audioRisky,
 			videoRisky: () => videoRisky,
+			serverTranscodeEnabled: () => serverTranscodeEnabled,
 			videoCodecBlocked: () => videoCodecBlocked,
 			requestHeaders: () => requestHeaders,
 			startTime: () => startTime,
@@ -229,7 +231,7 @@
 	}
 
 	$effect(() => {
-		if (!(src && video && videoCodecBlocked)) {
+		if (!(src && video && serverTranscodeEnabled && videoCodecBlocked)) {
 			return;
 		}
 		const targetSrc = src;

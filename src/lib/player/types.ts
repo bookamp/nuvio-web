@@ -73,6 +73,8 @@ export interface VideoPlayerProps {
 	audioRisky?: boolean;
 	/** The stream label hints at a video codec the browser can't decode. */
 	videoRisky?: boolean;
+	/** Operator enabled server-side ffmpeg transcode fallback (`NUVIO_SERVER_TRANSCODE=true`). */
+	serverTranscodeEnabled?: boolean;
 	/** Browser probe already confirmed the stream's video codec won't decode natively. */
 	videoCodecBlocked?: boolean;
 	/** Addon-supplied headers (`behaviorHints.proxyHeaders.request`) for server fallback. */
