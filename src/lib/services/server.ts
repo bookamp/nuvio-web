@@ -1,4 +1,5 @@
 import type { RequestEvent } from "@sveltejs/kit";
+import { isServerTranscodeSettingEnabled } from "#lib/admin/admin-data.js";
 import { BuiltInBackend } from "#lib/backend/handler.js";
 import { BUILT_IN_BACKEND } from "#lib/backend/tokens.js";
 import { LocalDownloads } from "#lib/downloads/local-downloads.js";
@@ -16,7 +17,6 @@ import {
 	NUVIO_LOG_FORMAT,
 	NUVIO_LOG_LEVEL,
 	NUVIO_REDIS_URL,
-	NUVIO_SERVER_TRANSCODE,
 	NUVIO_SESSION_SECRET,
 } from "$app/env/private";
 import { resolve } from "$app/paths";
@@ -139,12 +139,15 @@ serverServices
 				)
 			: null,
 	)
-	// Server-side ffmpeg transcode fallback: opt-in only, and off if binaries are missing.
-	.register(SERVER_TRANSCODE, (c) =>
-		resolveServerTranscodeEnabled(
-			NUVIO_SERVER_TRANSCODE,
-			c.get(LOGGER).scoped("Transcode"),
-		),
+	// Server-side ffmpeg transcode fallback: admin opt-in only, and off if binaries are missing.
+	.register(
+		SERVER_TRANSCODE,
+		(c) =>
+			resolveServerTranscodeEnabled(
+				isServerTranscodeSettingEnabled(c.get(DATABASE).connect()),
+				c.get(LOGGER).scoped("Transcode"),
+			),
+		"scoped",
 	)
 	.register(PARTIES, () => new WatchParties())
 	.register(

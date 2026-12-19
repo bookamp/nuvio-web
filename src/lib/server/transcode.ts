@@ -5,35 +5,42 @@ import { safeRequestHeaders } from "#lib/core/request-headers.js";
 import { audioTrackLabel, transmuxMime } from "#lib/player/transmux.js";
 import { pinnedFetch, safeFetch } from "./safe-fetch.ts";
 
-/** Returns true when both `ffmpeg` and `ffprobe` are executable on `PATH`. */
-export function probeFfmpegBinaries(): boolean {
+let cachedFfmpegAvailable: boolean | null = null;
+
+/** Returns true when both `ffmpeg` and `ffprobe` are executable on `PATH` (cached). */
+export function probeFfmpegBinaries(force = false): boolean {
+	if (!force && cachedFfmpegAvailable !== null) {
+		return cachedFfmpegAvailable;
+	}
 	for (const binary of ["ffmpeg", "ffprobe"] as const) {
 		const result = spawnSync(binary, ["-version"], {
 			stdio: "ignore",
 			timeout: 3000,
 		});
 		if (result.error || result.status !== 0) {
+			cachedFfmpegAvailable = false;
 			return false;
 		}
 	}
+	cachedFfmpegAvailable = true;
 	return true;
 }
 
 /**
- * Server-side transcoding requires explicit opt-in via `NUVIO_SERVER_TRANSCODE=true`
+ * Server-side transcoding requires explicit opt-in via /admin Settings
  * and working `ffmpeg`/`ffprobe` binaries on the host.
  */
 export function resolveServerTranscodeEnabled(
-	envEnabled: boolean,
+	settingEnabled: boolean,
 	logger?: { warn: (message: string) => void },
 	hasBinaries: () => boolean = probeFfmpegBinaries,
 ): boolean {
-	if (!envEnabled) {
+	if (!settingEnabled) {
 		return false;
 	}
 	if (!hasBinaries()) {
 		logger?.warn(
-			"NUVIO_SERVER_TRANSCODE is enabled, but ffmpeg/ffprobe were not found on PATH; disabling server transcoding.",
+			"Server-side transcoding is enabled in /admin, but ffmpeg/ffprobe were not found on PATH; keeping it disabled.",
 		);
 		return false;
 	}

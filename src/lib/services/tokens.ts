@@ -46,7 +46,7 @@ export const RATE_LIMITER = serviceToken<RateLimiter>("RateLimiter");
 export const ADMIN_NOTIFIER = serviceToken<AdminNotifier>("AdminNotifier");
 /** Sends mail through the SMTP server configured on the admin page. */
 export const MAILER = serviceToken<MailSender>("MailSender");
-/** True only when `NUVIO_SERVER_TRANSCODE=true` and ffmpeg/ffprobe exist on PATH. */
+/** True only when enabled in /admin Settings and ffmpeg/ffprobe exist on PATH. */
 export const SERVER_TRANSCODE = serviceToken<boolean>("ServerTranscode");
 
 // -- Server, per request ------------------------------------------------------
