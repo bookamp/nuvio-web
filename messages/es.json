@@ -859,6 +859,8 @@
 	"profiles_delete_hint": "Se eliminarán su biblioteca, su historial y su progreso.",
 	"profiles_edit": "Editar perfil",
 	"profiles_edit_description": "Los cambios solo se aplican a este perfil.",
+	"profiles_edit_tab_details": "Detalles",
+	"profiles_edit_tab_pin": "PIN",
 	"profiles_edit_named": "Editar {name}",
 	"profiles_error_gone": "Ese perfil ya no existe.",
 	"profiles_error_last": "Necesitas al menos un perfil.",

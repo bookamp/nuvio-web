@@ -859,6 +859,8 @@
 	"profiles_delete_hint": "Bibliothek, Verlauf und Fortschritt werden entfernt.",
 	"profiles_edit": "Profil bearbeiten",
 	"profiles_edit_description": "Änderungen gelten nur für dieses Profil.",
+	"profiles_edit_tab_details": "Details",
+	"profiles_edit_tab_pin": "PIN",
 	"profiles_edit_named": "{name} bearbeiten",
 	"profiles_error_gone": "Dieses Profil gibt es nicht mehr.",
 	"profiles_error_last": "Du brauchst mindestens ein Profil.",

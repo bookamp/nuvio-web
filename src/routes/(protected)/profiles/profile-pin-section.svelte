@@ -31,7 +31,7 @@
 	);
 </script>
 
-<div class="mt-4 border-t border-border pt-4">
+<div>
 	<div class="mb-3 flex flex-col gap-0.5">
 		<p class="flex items-center gap-1.5 text-sm font-medium text-foreground">
 			<KeyRoundIcon class="size-4" />

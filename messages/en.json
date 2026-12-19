@@ -859,6 +859,8 @@
 	"profiles_delete_hint": "Its library, history and progress are removed.",
 	"profiles_edit": "Edit profile",
 	"profiles_edit_description": "Changes apply to this profile only.",
+	"profiles_edit_tab_details": "Details",
+	"profiles_edit_tab_pin": "PIN",
 	"profiles_edit_named": "Edit {name}",
 	"profiles_error_gone": "That profile no longer exists.",
 	"profiles_error_last": "You need at least one profile.",

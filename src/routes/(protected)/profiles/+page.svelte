@@ -11,6 +11,7 @@
 	import { Input } from "#lib/components/ui/input/index.js";
 	import { Spinner } from "#lib/components/ui/spinner/index.js";
 	import { Switch } from "#lib/components/ui/switch/index.js";
+	import * as Tabs from "#lib/components/ui/tabs/index.js";
 	import { pageTitle } from "#lib/core/title.svelte.js";
 	import { m } from "#lib/i18n/index.js";
 	import type { ProfileView } from "#lib/nuvio/profile.js";
@@ -93,6 +94,7 @@
 	let editColor = $state("#2563EB");
 	let editAvatarId = $state<string | undefined>(undefined);
 	let editUsesPrimaryAddons = $state(false);
+	let editTab = $state<"details" | "pin">("details");
 
 	const editNameIssue = $derived(
 		updateProfile.fields.name.issues()?.[0]?.message,
@@ -110,6 +112,7 @@
 		editColor = profile.avatar_color_hex || "#2563EB";
 		editAvatarId = profile.avatar_id ?? undefined;
 		editUsesPrimaryAddons = profile.uses_primary_addons;
+		editTab = "details";
 	}
 </script>
 
@@ -281,7 +284,7 @@
 </div>
 
 <Dialog.Root bind:open={dialogOpen}>
-	<Dialog.Content class="dark sm:max-w-md">
+	<Dialog.Content class="dark max-h-[90dvh] overflow-y-auto sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>{m.profiles_new()}</Dialog.Title>
 			<Dialog.Description>{m.profiles_limit()}</Dialog.Description>
@@ -299,7 +302,7 @@
 
 				<Field.Field>
 					<Field.FieldLabel>{m.profiles_avatar()}</Field.FieldLabel>
-					<div class="flex flex-wrap gap-2">
+					<div class="flex max-h-40 flex-wrap gap-2 overflow-y-auto p-1">
 						{#each data.avatarCatalog ?? [] as avatar (avatar.id)}
 							<button
 								type="button"
@@ -358,35 +361,42 @@
 		}
 	}}
 >
-	<Dialog.Content class="dark sm:max-w-md">
+	<Dialog.Content class="dark max-h-[90dvh] overflow-y-auto sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>{m.profiles_edit()}</Dialog.Title>
 			<Dialog.Description>{m.profiles_edit_description()}</Dialog.Description>
 		</Dialog.Header>
 
 		{#if editing}
-			<form {...updateProfile}>
-				<input
-					{...updateProfile.fields.profileId.as(
-						"hidden",
-						String(editing.profile_index),
-					)}
-				/>
-				<Field.FieldGroup>
-					<Field.Field data-invalid={editNameIssue ? true : undefined}>
-						<Field.FieldLabel for="edit-name">{m.social_name()}</Field.FieldLabel>
-						<Input
-							id="edit-name"
-							{...updateProfile.fields.name.as("text", editName)}
-						/>
-						{#if editNameIssue}
-							<Field.FieldError>{editNameIssue}</Field.FieldError>
-						{/if}
-					</Field.Field>
+			<Tabs.Root bind:value={editTab} class="gap-4">
+				<Tabs.List class="grid w-full grid-cols-2">
+					<Tabs.Trigger value="details">{m.profiles_edit_tab_details()}</Tabs.Trigger>
+					<Tabs.Trigger value="pin">{m.profiles_edit_tab_pin()}</Tabs.Trigger>
+				</Tabs.List>
 
-					<Field.Field>
-						<Field.FieldLabel>{m.profiles_avatar()}</Field.FieldLabel>
-						<div class="flex flex-wrap gap-2">
+				<Tabs.Content value="details" class="mt-0">
+					<form {...updateProfile}>
+						<input
+							{...updateProfile.fields.profileId.as(
+								"hidden",
+								String(editing.profile_index),
+							)}
+						/>
+						<Field.FieldGroup>
+							<Field.Field data-invalid={editNameIssue ? true : undefined}>
+								<Field.FieldLabel for="edit-name">{m.social_name()}</Field.FieldLabel>
+								<Input
+									id="edit-name"
+									{...updateProfile.fields.name.as("text", editName)}
+								/>
+								{#if editNameIssue}
+									<Field.FieldError>{editNameIssue}</Field.FieldError>
+								{/if}
+							</Field.Field>
+
+							<Field.Field>
+								<Field.FieldLabel>{m.profiles_avatar()}</Field.FieldLabel>
+								<div class="flex max-h-40 flex-wrap gap-2 overflow-y-auto p-1">
 							{#each data.avatarCatalog ?? [] as avatar (avatar.id)}
 								<button
 									type="button"
@@ -486,10 +496,6 @@
 				</Dialog.Footer>
 			</form>
 
-			{#key editing.profile_index}
-				<ProfilePinSection profile={editing} />
-			{/key}
-
 			{#if editing.profile_index !== 1 && (data.profiles?.length ?? 0) > 1}
 				<div class="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4">
 					<div class="text-sm text-muted-foreground">
@@ -509,6 +515,14 @@
 					</Button>
 				</div>
 			{/if}
+				</Tabs.Content>
+
+				<Tabs.Content value="pin" class="mt-0">
+					{#key editing.profile_index}
+						<ProfilePinSection profile={editing} />
+					{/key}
+				</Tabs.Content>
+			</Tabs.Root>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>
