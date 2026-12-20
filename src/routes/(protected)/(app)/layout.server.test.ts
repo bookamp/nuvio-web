@@ -19,6 +19,7 @@ function call(
 	profileId: number | null,
 	pinEnabled = false,
 	onDisk = false,
+	pinVerified = false,
 	serverTranscode = false,
 ) {
 	const services = new Container("test")
@@ -29,6 +30,7 @@ function call(
 		locals: {
 			session: { accountKey: "u" },
 			profileId,
+			pinVerified,
 			nuvio: { withFetch: () => ({}) },
 			services,
 		},
@@ -59,15 +61,21 @@ describe("(app) layout", () => {
 		await expect(call(2)).resolves.toMatchObject({
 			serverTranscodeEnabled: false,
 		});
-		await expect(call(2, false, false, true)).resolves.toMatchObject({
+		await expect(call(2, false, false, false, true)).resolves.toMatchObject({
 			serverTranscodeEnabled: true,
 		});
 	});
 
-	it("sends a missing or PIN-locked profile to the picker", async () => {
+	it("sends a missing or unverified PIN-locked profile to the picker", async () => {
 		const picker = { status: 303, location: "profiles?redirectTo=%2Flibrary" };
 		await expect(call(null)).rejects.toMatchObject(picker);
 		await expect(call(3)).rejects.toMatchObject(picker);
 		await expect(call(2, true)).rejects.toMatchObject(picker);
+	});
+
+	it("loads a PIN-locked profile once verified for this browser session", async () => {
+		await expect(call(2, true, false, true)).resolves.toMatchObject({
+			profile: { profile_index: 2, pin_enabled: true },
+		});
 	});
 });
