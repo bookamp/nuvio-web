@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { AddonClient, AddonRegistry } from "#lib/addons/index.js";
 import { MemoryCache } from "#lib/services/cache.service.js";
 import { pullPersonDetail, searchPeople } from "./person-data.ts";
 
@@ -8,7 +9,7 @@ describe("person-data", () => {
 	});
 
 	it("resolves person search via Wikidata when no TMDB key is set and enriches photo from addon", async () => {
-		const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
 			const url = String(input);
 			if (url.includes("wbsearchentities")) {
 				return new Response(JSON.stringify({ search: [{ id: "Q43416" }] }), {
@@ -32,7 +33,8 @@ describe("person-data", () => {
 				);
 			}
 			return new Response(null, { status: 404 });
-		}) as unknown as typeof fetch;
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
 
 		const client = {
 			getMeta: vi.fn(async () => ({
@@ -173,7 +175,7 @@ describe("person-data", () => {
 	});
 
 	it("pulls person details from TMDB including English biography fallback", async () => {
-		const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
 			const url = String(input);
 			if (url.includes("/person/6384/combined_credits")) {
 				return new Response(
@@ -216,7 +218,8 @@ describe("person-data", () => {
 				);
 			}
 			return new Response(null, { status: 404 });
-		}) as unknown as typeof fetch;
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
 
 		const detail = await pullPersonDetail({
 			id: "tmdb:6384",
@@ -242,7 +245,7 @@ describe("person-data", () => {
 	});
 
 	it("resolves name routes via searchPeople and falls back to Wikipedia summary", async () => {
-		const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
 			const url = String(input);
 			if (url.includes("wbsearchentities")) {
 				return new Response(JSON.stringify({ search: [] }), { status: 200 });
@@ -269,7 +272,8 @@ describe("person-data", () => {
 				);
 			}
 			return new Response(null, { status: 404 });
-		}) as unknown as typeof fetch;
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
 
 		const wikiPerson = await pullPersonDetail({
 			id: "name:Jane Doe",
@@ -506,7 +510,7 @@ describe("person-data", () => {
 	});
 
 	it("keeps crew-only credits like Weapons when TMDB known_for_department is Acting", async () => {
-		const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
 			const url = String(input);
 			if (url.includes("/person/84833/combined_credits")) {
 				return new Response(
@@ -547,7 +551,8 @@ describe("person-data", () => {
 				);
 			}
 			return new Response(null, { status: 404 });
-		}) as unknown as typeof fetch;
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
 
 		const detail = await pullPersonDetail({
 			id: "tmdb:84833",
@@ -606,6 +611,299 @@ describe("person-data", () => {
 		expect(detail?.placeOfBirth).toBe("Syracuse, New York, USA");
 		expect(detail?.movieCredits.map((m) => m.name)).toEqual([
 			"Top Gun: Maverick",
+		]);
+	});
+
+	it("resolves actors via AIOMetadata people_search + app_extras without Wikidata or TMDB key", async () => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input);
+			if (url.includes("/catalog/movie/people_search.people_search_movie/")) {
+				return new Response(
+					JSON.stringify({
+						metas: [{ id: "tt1211837", type: "movie", name: "Doctor Strange" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			if (url.includes("/meta/movie/tt1211837.json")) {
+				return new Response(
+					JSON.stringify({
+						meta: {
+							id: "tt1211837",
+							type: "movie",
+							name: "Doctor Strange",
+							app_extras: {
+								cast: [
+									{
+										name: "Mads Mikkelsen",
+										tmdbId: 1019,
+										photo:
+											"https://image.tmdb.org/t/p/w276_and_h350_face/mads.jpg",
+									},
+								],
+							},
+						},
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(null, { status: 404 });
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
+
+		const registry = new AddonRegistry([
+			{
+				url: "http://192.168.1.50/manifest.json",
+				name: "AIOMetadata",
+				enabled: true,
+				sortOrder: 0,
+				baseUrl: "http://192.168.1.50",
+				manifest: {
+					id: "aio-metadata",
+					version: "4.3.2",
+					name: "AIOMetadata",
+					types: ["movie", "person"],
+					resources: ["catalog", "meta"],
+					idPrefixes: ["tmdb:", "tt"],
+					catalogs: [
+						{
+							id: "people_search.people_search_movie",
+							type: "movie",
+							name: "People Search",
+							extra: [{ name: "search", isRequired: true }],
+						},
+					],
+				},
+			},
+		]);
+		const client = new AddonClient(registry, fetchImpl);
+
+		const hits = await searchPeople("Mads Mikkelsen", {
+			client,
+			registry,
+			fetchImpl,
+			tmdbApiKey: "",
+			cache: new MemoryCache(),
+		});
+
+		expect(hits).toEqual([
+			{
+				id: "tmdb:1019",
+				tmdbId: 1019,
+				name: "Mads Mikkelsen",
+				photo: "https://image.tmdb.org/t/p/w276_and_h350_face/mads.jpg",
+				knownFor: "Acting",
+			},
+		]);
+	});
+
+	it("bypasses Cinemeta via ?from= origin title when Cinemeta sits ahead of AIOMetadata", async () => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input);
+			if (url.startsWith("http://192.168.1.51")) {
+				return new Response(
+					JSON.stringify({
+						meta: {
+							id: "tt1211837",
+							type: "movie",
+							name: "Doctor Strange",
+							cast: ["Mads Mikkelsen"],
+						},
+					}),
+					{ status: 200 },
+				);
+			}
+			if (url.startsWith("http://192.168.1.50/meta/movie/tt1211837.json")) {
+				return new Response(
+					JSON.stringify({
+						meta: {
+							id: "tt1211837",
+							type: "movie",
+							name: "Doctor Strange",
+							app_extras: {
+								cast: [{ name: "Mads Mikkelsen", tmdbId: 1019 }],
+							},
+						},
+					}),
+					{ status: 200 },
+				);
+			}
+			if (url.startsWith("http://192.168.1.50/meta/person/tmdb%3A1019.json")) {
+				return new Response(
+					JSON.stringify({
+						meta: {
+							id: "tmdb:1019",
+							type: "person",
+							name: "Mads Mikkelsen",
+							description: "Danish actor.",
+							credits: [
+								{
+									id: "tt10288566",
+									type: "movie",
+									name: "Another Round",
+									year: "2020",
+								},
+							],
+						},
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(null, { status: 404 });
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
+
+		const registry = new AddonRegistry([
+			{
+				url: "http://192.168.1.51/manifest.json",
+				name: "Cinemeta",
+				enabled: true,
+				sortOrder: 0,
+				baseUrl: "http://192.168.1.51",
+				manifest: {
+					id: "com.linvo.cinemeta",
+					version: "1.0.0",
+					name: "Cinemeta",
+					types: ["movie", "series"],
+					resources: ["catalog", "meta"],
+					idPrefixes: ["tt"],
+					catalogs: [],
+				},
+			},
+			{
+				url: "http://192.168.1.50/manifest.json",
+				name: "AIOMetadata",
+				enabled: true,
+				sortOrder: 1,
+				baseUrl: "http://192.168.1.50",
+				manifest: {
+					id: "aio-metadata",
+					version: "4.3.2",
+					name: "AIOMetadata",
+					types: ["movie", "person"],
+					resources: ["catalog", "meta"],
+					idPrefixes: ["tmdb:", "tt"],
+					catalogs: [],
+				},
+			},
+		]);
+		const client = new AddonClient(registry, fetchImpl);
+
+		const detail = await pullPersonDetail({
+			id: "name:Mads Mikkelsen",
+			from: { type: "movie", id: "tt1211837" },
+			deps: {
+				client,
+				registry,
+				fetchImpl,
+				tmdbApiKey: "",
+				cache: new MemoryCache(),
+			},
+		});
+
+		expect(detail).toMatchObject({
+			id: "tmdb:1019",
+			tmdbId: 1019,
+			name: "Mads Mikkelsen",
+			biography: "Danish actor.",
+		});
+		expect(detail?.movieCredits.map((m) => m.name)).toEqual(["Another Round"]);
+		expect(
+			fetchSpy.mock.calls.some(([u]) =>
+				String(u).startsWith("http://192.168.1.51"),
+			),
+		).toBe(false);
+	});
+
+	it("supports tvdb: person routes and falls back to Wikipedia on search when Wikidata & addons miss", async () => {
+		const fetchSpy = vi.fn(async (input: string | URL | Request) => {
+			const url = String(input);
+			if (url.includes("/meta/person/tvdb%3A8123.json")) {
+				return new Response(
+					JSON.stringify({
+						meta: {
+							id: "tvdb:8123",
+							type: "person",
+							name: "TVDB Actor",
+							description: "TVDB Bio",
+							ids: { tvdb: "8123" },
+							credits: [
+								{
+									id: "tvdb:10",
+									type: "series",
+									name: "TVDB Series",
+									year: "2023",
+								},
+							],
+						},
+					}),
+					{ status: 200 },
+				);
+			}
+			if (url.includes("wikidata.org")) {
+				return new Response(null, { status: 503 });
+			}
+			if (url.includes("en.wikipedia.org/api/rest_v1/page/summary/")) {
+				return new Response(
+					JSON.stringify({
+						type: "standard",
+						description: "Danish actor",
+						extract: "Mads Mikkelsen is a Danish actor.",
+						thumbnail: { source: "https://wiki.example/mads.jpg" },
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(null, { status: 404 });
+		});
+		const fetchImpl = fetchSpy as unknown as typeof fetch;
+
+		const registry = new AddonRegistry([
+			{
+				url: "http://192.168.1.52/manifest.json",
+				name: "AIOMetadata TVDB",
+				enabled: true,
+				sortOrder: 0,
+				baseUrl: "http://192.168.1.52",
+				manifest: {
+					id: "aio-tvdb",
+					version: "4.3.2",
+					name: "AIOMetadata TVDB",
+					types: ["person"],
+					resources: ["meta"],
+					idPrefixes: ["tvdb:"],
+					catalogs: [],
+				},
+			},
+		]);
+		expect(registry.hasPersonMetaProvider()).toBe(true);
+		const client = new AddonClient(registry, fetchImpl);
+
+		const tvdbDetail = await pullPersonDetail({
+			id: "tvdb:8123",
+			deps: { client, registry, fetchImpl, tmdbApiKey: "" },
+		});
+		expect(tvdbDetail).toMatchObject({
+			id: "tvdb:8123",
+			tvdbId: 8123,
+			name: "TVDB Actor",
+			biography: "TVDB Bio",
+		});
+		expect(tvdbDetail?.tvCredits.map((s) => s.name)).toEqual(["TVDB Series"]);
+
+		const wikiHits = await searchPeople("Mads Mikkelsen", {
+			fetchImpl,
+			tmdbApiKey: "",
+			cache: new MemoryCache(),
+		});
+		expect(wikiHits).toEqual([
+			{
+				id: "name:Mads Mikkelsen",
+				tmdbId: null,
+				name: "Mads Mikkelsen",
+				photo: "https://wiki.example/mads.jpg",
+				knownFor: "Danish actor",
+			},
 		]);
 	});
 });

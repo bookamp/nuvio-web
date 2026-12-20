@@ -1,4 +1,4 @@
-import type { AddonClient } from "#lib/addons/index.js";
+import type { AddonClient, AddonRegistry } from "#lib/addons/index.js";
 import { readJsonCapped, safeFetch } from "#lib/server/safe-fetch.js";
 import type { Cache } from "#lib/services/cache.service.js";
 import { readThrough } from "#lib/services/read-through.js";
@@ -16,6 +16,7 @@ import {
 	type TmdbPersonResponse,
 	type TmdbPersonSearchResponse,
 } from "./person.ts";
+import { resolvePersonViaAddons } from "./person-addon.ts";
 
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
 const WIKIDATA_API = "https://www.wikidata.org/w/api.php";
@@ -34,11 +35,18 @@ const PERSON_HINT =
 	/\b(actor|actress|filmmaker|director|producer|screenwriter|comedian|performer|singer|musician|model|voice)\b/i;
 
 export interface PersonDataDeps {
-	client?: Pick<AddonClient, "getMeta"> | null;
+	client?:
+		| (Pick<AddonClient, "getMeta"> & Partial<Pick<AddonClient, "getCatalog">>)
+		| null;
+	registry?: Pick<
+		AddonRegistry,
+		"idOf" | "personMetaAddons" | "personSearchCatalogs" | "providersFor"
+	> | null;
 	cache?: Cache;
 	fetchImpl?: typeof fetch;
 	tmdbApiKey?: string | null;
 	language?: string;
+	from?: { type: string; id: string } | null;
 }
 
 async function fetchJson<T>(
@@ -207,7 +215,7 @@ async function searchWikidataPeople(
 			entitiesUrl.searchParams.set("action", "wbgetentities");
 			entitiesUrl.searchParams.set("ids", ids.join("|"));
 			entitiesUrl.searchParams.set("props", "claims|labels|descriptions");
-			entitiesUrl.searchParams.set("languages", "en");
+			entitiesUrl.searchParams.set("languages", "en|mul");
 			entitiesUrl.searchParams.set("format", "json");
 
 			const entitiesData = await fetchJson<unknown>(
@@ -236,14 +244,18 @@ interface WikipediaSummaryResponse {
 async function fetchWikipediaSummary(
 	name: string,
 	{ cache, fetchImpl }: { cache?: Cache; fetchImpl: typeof fetch },
-): Promise<{ bio: string | null; photo: string | null }> {
+): Promise<{
+	bio: string | null;
+	photo: string | null;
+	description: string | null;
+}> {
 	const trimmed = name.trim();
 	if (!trimmed) {
-		return { bio: null, photo: null };
+		return { bio: null, photo: null, description: null };
 	}
 	return await cachedReadThrough(
 		cache,
-		`person:wiki:${trimmed.toLowerCase()}`,
+		`person:wiki:v2:${trimmed.toLowerCase()}`,
 		PERSON_TTL_MS,
 		async () => {
 			const url = `${WIKIPEDIA_SUMMARY_API}/${encodeURIComponent(trimmed)}?redirect=true`;
@@ -252,19 +264,26 @@ async function fetchWikipediaSummary(
 				"user-agent": WIKIMEDIA_USER_AGENT,
 			});
 			if (!data) {
-				return { value: { bio: null, photo: null }, keep: false };
+				return {
+					value: { bio: null, photo: null, description: null },
+					keep: false,
+				};
 			}
 			const isPerson =
 				data.type === "standard" &&
 				(PERSON_HINT.test(data.description ?? "") ||
 					PERSON_HINT.test(data.extract ?? ""));
 			if (!isPerson) {
-				return { value: { bio: null, photo: null }, keep: true };
+				return {
+					value: { bio: null, photo: null, description: null },
+					keep: true,
+				};
 			}
 			return {
 				value: {
 					bio: data.extract?.trim() || null,
 					photo: data.thumbnail?.source?.trim() || null,
+					description: data.description?.trim() || null,
 				},
 				keep: true,
 			};
@@ -272,11 +291,36 @@ async function fetchWikipediaSummary(
 	);
 }
 
+async function enrichSummaryPhoto(
+	summary: PersonSummary,
+	deps: PersonDataDeps,
+	fetchImpl: typeof fetch,
+): Promise<PersonSummary> {
+	if (summary.photo) {
+		return summary;
+	}
+	if (deps.client && (summary.tmdbId || summary.tvdbId)) {
+		const metaId = summary.tmdbId
+			? `tmdb:${summary.tmdbId}`
+			: `tvdb:${summary.tvdbId}`;
+		const addon = await deps.client.getMeta("person", metaId).catch(() => null);
+		if (addon?.meta.poster) {
+			return { ...summary, photo: addon.meta.poster };
+		}
+	}
+	const wiki = await fetchWikipediaSummary(summary.name, {
+		cache: deps.cache,
+		fetchImpl,
+	});
+	return wiki.photo ? { ...summary, photo: wiki.photo } : summary;
+}
+
 /**
- * Search for people matching `query`. Uses TMDB `/search/person` when an API
- * key is configured, and falls back to Wikidata's keyless entity lookup
- * (P4985 TMDB person ID), optionally enriching the top hit's photo from an
- * installed addon's `person` meta provider (e.g. AIOMetadata).
+ * Search for people matching `query`. Priority order:
+ * 1) TMDB `/search/person` when `tmdbApiKey` is configured.
+ * 2) Installed person-capable addons (e.g. AIOMetadata via `?from=` title `app_extras` or `people_search` + `app_extras`, bypassing Cinemeta).
+ * 3) Keyless Wikidata lookup (`en|mul` labels + P4985 TMDB person ID).
+ * 4) Wikipedia person summary fallback so `/search` still surfaces the person when TMDB & Wikidata miss.
  */
 export async function searchPeople(
 	query: string,
@@ -320,54 +364,70 @@ export async function searchPeople(
 		}
 	}
 
+	const addonHit = await resolvePersonViaAddons(trimmed, deps).catch(
+		() => null,
+	);
+	if (addonHit) {
+		return [await enrichSummaryPhoto(addonHit, deps, fetchImpl)];
+	}
+
 	const wikiHits = await searchWikidataPeople(trimmed, {
 		cache: deps.cache,
 		fetchImpl,
 	});
-	if (wikiHits.length === 0) {
-		return [];
+	if (wikiHits.length > 0) {
+		const [first, ...rest] = wikiHits;
+		return [await enrichSummaryPhoto(first, deps, fetchImpl), ...rest];
 	}
 
-	// Enrich the top hit's portrait from an installed `person` meta addon
-	// (e.g. AIOMetadata) or Wikipedia when Wikidata didn't supply a photo.
-	const [first, ...rest] = wikiHits;
-	if (!first.photo && deps.client && first.tmdbId) {
-		const addon = await deps.client
-			.getMeta("person", `tmdb:${first.tmdbId}`)
-			.catch(() => null);
-		if (addon?.meta.poster) {
-			return [{ ...first, photo: addon.meta.poster }, ...rest];
-		}
+	const wiki = await fetchWikipediaSummary(trimmed, {
+		cache: deps.cache,
+		fetchImpl,
+	});
+	if (wiki.bio || wiki.photo) {
+		return [
+			{
+				id: `name:${trimmed}`,
+				tmdbId: null,
+				name: trimmed,
+				photo: wiki.photo,
+				knownFor: wiki.description,
+			},
+		];
 	}
-	if (!first.photo) {
-		const wiki = await fetchWikipediaSummary(first.name, {
-			cache: deps.cache,
-			fetchImpl,
-		});
-		if (wiki.photo) {
-			return [{ ...first, photo: wiki.photo }, ...rest];
-		}
-	}
-	return wikiHits;
+	return [];
 }
 
-async function resolveTmdbTarget(
+async function resolvePersonTarget(
 	id: string,
 	hintName: string | null,
 	deps: PersonDataDeps,
-): Promise<{ tmdbId: number | null; name: string | null }> {
+): Promise<{
+	tmdbId: number | null;
+	tvdbId: number | null;
+	name: string | null;
+}> {
 	const parsed = parsePersonRouteId(id);
 	const resolvedName = hintName?.trim() || parsed.name || null;
-	if (parsed.tmdbId || !resolvedName) {
-		return { tmdbId: parsed.tmdbId, name: resolvedName };
+	if (parsed.tmdbId || parsed.tvdbId || !resolvedName) {
+		return {
+			tmdbId: parsed.tmdbId,
+			tvdbId: parsed.tvdbId,
+			name: resolvedName,
+		};
 	}
 	const matches = await searchPeople(resolvedName, deps).catch(() => []);
 	const lower = resolvedName.toLowerCase();
 	const best =
 		matches.find((match) => match.name.toLowerCase() === lower) ?? matches[0];
-	return best?.tmdbId
-		? { tmdbId: best.tmdbId, name: best.name }
-		: { tmdbId: null, name: resolvedName };
+	if (best?.tmdbId || best?.tvdbId) {
+		return {
+			tmdbId: best.tmdbId,
+			tvdbId: best.tvdbId ?? null,
+			name: best.name,
+		};
+	}
+	return { tmdbId: null, tvdbId: null, name: resolvedName };
 }
 
 async function applyWikipediaFallback(
@@ -406,6 +466,20 @@ async function applyWikipediaFallback(
 	};
 }
 
+async function fetchAddonPersonDetail(
+	canonicalId: string,
+	fallbackName: string | null,
+	client: PersonDataDeps["client"],
+): Promise<PersonDetail | null> {
+	if (!client) {
+		return null;
+	}
+	return await client
+		.getMeta("person", canonicalId)
+		.then((res) => (res ? mapAddonPersonMeta(res.meta, fallbackName) : null))
+		.catch(() => null);
+}
+
 /**
  * Resolve full person biography, facts, and movie/TV filmography for `/person/[id]`.
  * Combines installed addon `meta` (`type: "person"`, e.g. AIOMetadata) with
@@ -416,32 +490,29 @@ export async function pullPersonDetail({
 	id,
 	hintName = null,
 	preferCrew = false,
+	from = null,
 	deps = {},
 }: {
 	id: string;
 	hintName?: string | null;
 	preferCrew?: boolean;
+	from?: { type: string; id: string } | null;
 	deps?: PersonDataDeps;
 }): Promise<PersonDetail | null> {
 	const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
 	const apiKey = deps.tmdbApiKey?.trim() || "";
 	const language = deps.language ?? "en-US";
-	const target = await resolveTmdbTarget(id, hintName, deps);
+	const target = await resolvePersonTarget(id, hintName, {
+		...deps,
+		from: from ?? deps.from ?? null,
+	});
 
 	let addonDetail: PersonDetail | null = null;
 	let tmdbDetail: PersonDetail | null = null;
 
 	if (target.tmdbId) {
-		const canonicalId = `tmdb:${target.tmdbId}`;
 		[addonDetail, tmdbDetail] = await Promise.all([
-			deps.client
-				? deps.client
-						.getMeta("person", canonicalId)
-						.then((res) =>
-							res ? mapAddonPersonMeta(res.meta, target.name) : null,
-						)
-						.catch(() => null)
-				: Promise.resolve(null),
+			fetchAddonPersonDetail(`tmdb:${target.tmdbId}`, target.name, deps.client),
 			apiKey
 				? fetchTmdbPerson({
 						tmdbId: target.tmdbId,
@@ -453,6 +524,22 @@ export async function pullPersonDetail({
 					}).catch(() => null)
 				: Promise.resolve(null),
 		]);
+	} else if (target.tvdbId) {
+		addonDetail = await fetchAddonPersonDetail(
+			`tvdb:${target.tvdbId}`,
+			target.name,
+			deps.client,
+		);
+		if (apiKey && addonDetail?.tmdbId) {
+			tmdbDetail = await fetchTmdbPerson({
+				tmdbId: addonDetail.tmdbId,
+				apiKey,
+				language,
+				preferCrew,
+				cache: deps.cache,
+				fetchImpl,
+			}).catch(() => null);
+		}
 	}
 
 	const merged = mergePersonDetails(addonDetail, tmdbDetail, { preferCrew });

@@ -128,7 +128,7 @@ export interface Meta extends MetaPreview {
 	deathday?: string;
 	birthPlace?: string;
 	knownFor?: string;
-	ids?: { tmdb?: string; imdb?: string };
+	ids?: { tmdb?: string; tvdb?: string; imdb?: string };
 	credits?: MetaPreview[];
 	behaviorHints?: {
 		defaultVideoId?: string;

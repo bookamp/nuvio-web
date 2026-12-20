@@ -473,14 +473,19 @@ export class AddonClient {
 	async getMeta(
 		type: string,
 		id: string,
+		addonId?: string,
 	): Promise<{ meta: Meta; addon: InstalledAddon } | null> {
 		// Every provider starts at once, then they are awaited in registry order:
 		// the answer is the highest-priority provider with a meta, and it lands
 		// the moment that provider does, not when the slowest one gives up (up
 		// to the 15 s timeout). A failure just hands priority to the next one,
 		// and so does a meta for a different title than the one asked for; that
-		// one is kept only as a last resort.
-		const providers = this.registry.providersFor("meta", type, id);
+		// one is kept only as a last resort. When `addonId` is set, only that
+		// specific installed addon is queried (bypassing higher-priority addons
+		// like Cinemeta).
+		const providers = this.registry
+			.providersFor("meta", type, id)
+			.filter((addon) => !addonId || this.registry.idOf(addon) === addonId);
 		const pending = providers.map((addon) =>
 			this.request(addon, { resource: "meta", type, id }).catch(() => null),
 		);

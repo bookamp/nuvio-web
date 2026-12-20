@@ -205,10 +205,12 @@
 			!personStatus.tmdbConfigured &&
 			(people.length === 0
 				? !personStatus.hasPersonAddon || (results?.metas.length ?? 0) === 0
-				: !(
-						personStatus.hasPersonAddon ||
-						featuredPerson?.movieCredits.length ||
-						featuredPerson?.tvCredits.length
+				: (results?.metas.length ?? 0) === 0 &&
+					featuredPersonStream.ready &&
+					!(
+						featuredPerson &&
+						(featuredPerson.movieCredits.length > 0 ||
+							featuredPerson.tvCredits.length > 0)
 					)),
 	);
 

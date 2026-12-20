@@ -12,10 +12,12 @@
 	let {
 		members,
 		names = [],
+		from = null,
 		class: className,
 	}: {
 		members?: MetaCastMember[];
 		names?: string[];
+		from?: { type: string; id: string } | null;
 		class?: string;
 	} = $props();
 
@@ -64,7 +66,7 @@
 		{@const photo = member.photo ?? person?.photo ?? null}
 		<a
 			href={resolve(
-				personRoutePath({ tmdbId: member.tmdbId, name: member.name }),
+				personRoutePath({ tmdbId: member.tmdbId, name: member.name, from }),
 			)}
 			class="group/cast flex w-40 shrink-0 flex-col gap-2 rounded-xl border border-border bg-card p-2.5 content-auto transition-colors hover:border-primary/40 hover:bg-card"
 		>

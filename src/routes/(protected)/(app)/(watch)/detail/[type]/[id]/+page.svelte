@@ -729,7 +729,10 @@
                     <h2 class="text-xl font-semibold tracking-tight">
                         {m.common_cast()}
                     </h2>
-                    <CastRow members={castMembers} />
+                    <CastRow
+                        members={castMembers}
+                        from={{ type: details.type, id: details.id }}
+                    />
                 </div>
             {/if}
 
@@ -746,7 +749,7 @@
                                 {#each details.director as name, idx (name)}
                                     {@const crew = details.app_extras?.directors?.find((d) => d.name.toLowerCase() === name.toLowerCase())}
                                     <a
-                                        href={resolve(personRoutePath({ tmdbId: crew?.tmdbId, name, preferCrew: true }))}
+                                        href={resolve(personRoutePath({ tmdbId: crew?.tmdbId, name, preferCrew: true, from: { type: details.type, id: details.id } }))}
                                         class="underline-offset-4 hover:text-primary hover:underline"
                                     >{name}</a>{#if idx < details.director.length - 1}<span>,</span>{/if}
                                 {/each}
@@ -764,7 +767,7 @@
                                 {#each details.writer.slice(0, 3) as name, idx (name)}
                                     {@const crew = details.app_extras?.writers?.find((w) => w.name.toLowerCase() === name.toLowerCase())}
                                     <a
-                                        href={resolve(personRoutePath({ tmdbId: crew?.tmdbId, name, preferCrew: true }))}
+                                        href={resolve(personRoutePath({ tmdbId: crew?.tmdbId, name, preferCrew: true, from: { type: details.type, id: details.id } }))}
                                         class="underline-offset-4 hover:text-primary hover:underline"
                                     >{name}</a>{#if idx < Math.min(details.writer.length, 3) - 1}<span>,</span>{/if}
                                 {/each}

@@ -31,9 +31,7 @@
 			personStatus !== null &&
 			!personStatus.tmdbConfigured &&
 			(!person ||
-				(!personStatus.hasPersonAddon &&
-					person.movieCredits.length === 0 &&
-					person.tvCredits.length === 0)),
+				(person.movieCredits.length === 0 && person.tvCredits.length === 0)),
 	);
 
 	$effect(() => {

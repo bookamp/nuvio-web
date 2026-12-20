@@ -26,9 +26,7 @@ export const load: PageServerLoad = ({ url, locals, parent }) => {
 			? null
 			: addonsAndShell.then(([addons, shell]) => ({
 					tmdbConfigured: Boolean(shell?.ui?.tmdbApiKey?.trim()),
-					hasPersonAddon: Boolean(
-						addons?.registry.hasMetaProvider("person", "tmdb:1"),
-					),
+					hasPersonAddon: Boolean(addons?.registry.hasPersonMetaProvider()),
 				}));
 
 	const personDeps =
@@ -36,6 +34,7 @@ export const load: PageServerLoad = ({ url, locals, parent }) => {
 			? null
 			: addonsAndShell.then(([addons, shell]) => ({
 					client: addons?.client ?? null,
+					registry: addons?.registry ?? null,
 					cache: locals.services.get(CACHE),
 					fetchImpl: pinnedFetch,
 					tmdbApiKey: shell?.ui?.tmdbApiKey?.trim() ?? "",

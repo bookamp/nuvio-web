@@ -15,6 +15,7 @@ export { releaseYearSortKey, type TmdbPersonCreditItem, tmdbImageUrl };
 export interface PersonSummary {
 	id: string;
 	tmdbId: number | null;
+	tvdbId?: number | null;
 	name: string;
 	photo: string | null;
 	knownFor: string | null;
@@ -23,6 +24,7 @@ export interface PersonSummary {
 export interface PersonDetail {
 	id: string;
 	tmdbId: number | null;
+	tvdbId?: number | null;
 	imdbId: string | null;
 	name: string;
 	biography: string | null;
@@ -67,6 +69,7 @@ export interface TmdbPersonSearchResponse {
 
 export function parsePersonRouteId(rawId: string): {
 	tmdbId: number | null;
+	tvdbId: number | null;
 	name: string | null;
 } {
 	const trimmed = rawId.trim();
@@ -74,36 +77,139 @@ export function parsePersonRouteId(rawId: string): {
 	if (tmdbMatch) {
 		const num = Number(tmdbMatch[1]);
 		if (Number.isInteger(num) && num > 0) {
-			return { tmdbId: num, name: null };
+			return { tmdbId: num, tvdbId: null, name: null };
+		}
+	}
+	const tvdbMatch = /^tvdb:(\d+)$/i.exec(trimmed);
+	if (tvdbMatch) {
+		const num = Number(tvdbMatch[1]);
+		if (Number.isInteger(num) && num > 0) {
+			return { tmdbId: null, tvdbId: num, name: null };
 		}
 	}
 	if (/^name:/i.test(trimmed)) {
 		const name = trimmed.slice(5).trim();
-		return { tmdbId: null, name: name || null };
+		return { tmdbId: null, tvdbId: null, name: name || null };
 	}
-	return { tmdbId: null, name: trimmed || null };
+	return { tmdbId: null, tvdbId: null, name: trimmed || null };
 }
 
 export function personRoutePath(target: {
 	tmdbId?: number | null;
+	tvdbId?: number | null;
 	name: string;
 	preferCrew?: boolean;
+	from?: { type: string; id: string } | null;
 }): `person/${string}` {
+	const hasNumericId =
+		(target.tmdbId != null && target.tmdbId > 0) ||
+		(target.tvdbId != null && target.tvdbId > 0);
 	const slug =
 		target.tmdbId && target.tmdbId > 0
 			? `tmdb:${target.tmdbId}`
-			: `name:${target.name.trim()}`;
+			: target.tvdbId && target.tvdbId > 0
+				? `tvdb:${target.tvdbId}`
+				: `name:${target.name.trim()}`;
 	const params = new URLSearchParams();
-	if (target.tmdbId && target.tmdbId > 0 && target.name.trim()) {
+	if (hasNumericId && target.name.trim()) {
 		params.set("name", target.name.trim());
 	}
 	if (target.preferCrew) {
 		params.set("preferCrew", "1");
 	}
+	if (!hasNumericId && target.from?.type && target.from.id) {
+		params.set("from", `${target.from.type}:${target.from.id}`);
+	}
 	const query = params.toString();
 	return query
 		? `person/${encodeURIComponent(slug)}?${query}`
 		: `person/${encodeURIComponent(slug)}`;
+}
+
+function normalizePersonName(value: string): string {
+	return value
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.toLowerCase()
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+interface MetaExtrasMatch {
+	name: string;
+	tmdbId: number;
+	photo: string | null;
+	knownFor: string | null;
+}
+
+function matchMemberGroup(
+	members: MetaCastMember[] | undefined,
+	knownFor: string,
+	target: string,
+	targetWords: string[],
+): { exact: MetaExtrasMatch | null; prefix: MetaExtrasMatch | null } {
+	let prefix: MetaExtrasMatch | null = null;
+	for (const member of members ?? []) {
+		if (!member.tmdbId || member.tmdbId <= 0) {
+			continue;
+		}
+		const candidate = normalizePersonName(member.name);
+		if (!candidate) {
+			continue;
+		}
+		const hit: MetaExtrasMatch = {
+			name: member.name.trim(),
+			tmdbId: member.tmdbId,
+			photo: member.photo ?? null,
+			knownFor,
+		};
+		if (candidate === target) {
+			return { exact: hit, prefix: null };
+		}
+		if (
+			!prefix &&
+			target.length >= 3 &&
+			targetWords.every((word) => candidate.split(" ").includes(word))
+		) {
+			prefix = hit;
+		}
+	}
+	return { exact: null, prefix };
+}
+
+/**
+ * Find a person's TMDB ID and portrait inside an addon's `app_extras`
+ * (cast / directors / writers) — used to bypass Cinemeta via AIOMetadata.
+ */
+export function matchPersonInMetaExtras(
+	meta: Pick<Meta, "app_extras"> | null | undefined,
+	queryName: string,
+): MetaExtrasMatch | null {
+	const target = normalizePersonName(queryName);
+	if (!(target && meta?.app_extras)) {
+		return null;
+	}
+	const groups: Array<[MetaCastMember[] | undefined, string]> = [
+		[meta.app_extras.cast, "Acting"],
+		[meta.app_extras.directors, "Directing"],
+		[meta.app_extras.writers, "Writing"],
+	];
+	const targetWords = target.split(" ").filter(Boolean);
+	let prefixMatch: MetaExtrasMatch | null = null;
+
+	for (const [members, knownFor] of groups) {
+		const { exact, prefix } = matchMemberGroup(
+			members,
+			knownFor,
+			target,
+			targetWords,
+		);
+		if (exact) {
+			return exact;
+		}
+		prefixMatch ??= prefix;
+	}
+	return prefixMatch;
 }
 
 /** Merge `app_extras.cast` (with `photo` / `character` / `tmdbId`) and flat `cast` names. */
@@ -186,13 +292,22 @@ export function personAge(
 	return age >= 0 && age < 130 ? age : null;
 }
 
+function parsePrefixedNumericId(
+	explicit: string | undefined,
+	metaId: string,
+	prefix: string,
+): number | null {
+	const pattern = new RegExp(`^${prefix}:(\\d+)$`, "i");
+	const raw = explicit ?? pattern.exec(metaId)?.[1] ?? null;
+	return raw && /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
 export function mapAddonPersonMeta(
 	meta: Meta,
 	fallbackName?: string | null,
 ): PersonDetail {
-	const tmdbStr =
-		meta.ids?.tmdb ?? (/^tmdb:(\d+)$/i.exec(meta.id)?.[1] || null);
-	const tmdbId = tmdbStr && /^\d+$/.test(tmdbStr) ? Number(tmdbStr) : null;
+	const tmdbId = parsePrefixedNumericId(meta.ids?.tmdb, meta.id, "tmdb");
+	const tvdbId = parsePrefixedNumericId(meta.ids?.tvdb, meta.id, "tvdb");
 	const credits = (meta.credits ?? [])
 		.map((credit) =>
 			normalizeAddonCredit(
@@ -201,9 +316,11 @@ export function mapAddonPersonMeta(
 		)
 		.filter((credit): credit is MetaPreview => credit !== null);
 
+	const id = tmdbId ? `tmdb:${tmdbId}` : tvdbId ? `tvdb:${tvdbId}` : meta.id;
 	return {
-		id: tmdbId ? `tmdb:${tmdbId}` : meta.id,
+		id,
 		tmdbId,
+		...(tvdbId ? { tvdbId } : {}),
 		imdbId: meta.ids?.imdb ?? null,
 		name: meta.name?.trim() || fallbackName?.trim() || "Unknown",
 		biography: meta.description?.trim() || null,
@@ -347,6 +464,45 @@ interface WikidataClaim {
 	};
 }
 
+interface WikidataEntity {
+	labels?: {
+		en?: { value?: string };
+		mul?: { value?: string };
+	};
+	descriptions?: { en?: { value?: string } };
+	claims?: Record<string, WikidataClaim[]>;
+}
+
+function parseWikidataEntity(
+	entity: WikidataEntity | undefined,
+	seenTmdb: Set<number>,
+): PersonSummary | null {
+	if (!entity) {
+		return null;
+	}
+	const rawTmdb = entity.claims?.P4985?.[0]?.mainsnak?.datavalue?.value;
+	if (typeof rawTmdb !== "string" || !/^\d+$/.test(rawTmdb.trim())) {
+		return null;
+	}
+	const tmdbId = Number(rawTmdb.trim());
+	if (!Number.isInteger(tmdbId) || tmdbId <= 0 || seenTmdb.has(tmdbId)) {
+		return null;
+	}
+	const name =
+		entity.labels?.en?.value?.trim() || entity.labels?.mul?.value?.trim();
+	if (!name) {
+		return null;
+	}
+	seenTmdb.add(tmdbId);
+	return {
+		id: `tmdb:${tmdbId}`,
+		tmdbId,
+		name,
+		photo: null,
+		knownFor: entity.descriptions?.en?.value?.trim() || null,
+	};
+}
+
 export function parseWikidataPersonEntities(
 	data: unknown,
 	orderedIds: string[],
@@ -354,18 +510,8 @@ export function parseWikidataPersonEntities(
 	if (!data || typeof data !== "object") {
 		return [];
 	}
-	const entities = (
-		data as {
-			entities?: Record<
-				string,
-				{
-					labels?: { en?: { value?: string } };
-					descriptions?: { en?: { value?: string } };
-					claims?: Record<string, WikidataClaim[]>;
-				}
-			>;
-		}
-	).entities;
+	const entities = (data as { entities?: Record<string, WikidataEntity> })
+		.entities;
 	if (!entities) {
 		return [];
 	}
@@ -373,31 +519,10 @@ export function parseWikidataPersonEntities(
 	const out: PersonSummary[] = [];
 	const seenTmdb = new Set<number>();
 	for (const eid of orderedIds) {
-		const entity = entities[eid];
-		if (!entity) {
-			continue;
+		const hit = parseWikidataEntity(entities[eid], seenTmdb);
+		if (hit) {
+			out.push(hit);
 		}
-		const rawTmdb = entity.claims?.P4985?.[0]?.mainsnak?.datavalue?.value;
-		if (typeof rawTmdb !== "string" || !/^\d+$/.test(rawTmdb.trim())) {
-			continue;
-		}
-		const tmdbId = Number(rawTmdb.trim());
-		if (!Number.isInteger(tmdbId) || tmdbId <= 0 || seenTmdb.has(tmdbId)) {
-			continue;
-		}
-		seenTmdb.add(tmdbId);
-		const name = entity.labels?.en?.value?.trim();
-		if (!name) {
-			continue;
-		}
-		const description = entity.descriptions?.en?.value?.trim() || null;
-		out.push({
-			id: `tmdb:${tmdbId}`,
-			tmdbId,
-			name,
-			photo: null,
-			knownFor: description,
-		});
 	}
 	return out;
 }

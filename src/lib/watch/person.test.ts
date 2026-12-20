@@ -5,6 +5,7 @@ import {
 	mapAddonPersonMeta,
 	mapTmdbPersonDetail,
 	mapTmdbPersonSearch,
+	matchPersonInMetaExtras,
 	mergePersonDetails,
 	parsePersonRouteId,
 	parseWikidataPersonEntities,
@@ -16,36 +17,54 @@ import {
 } from "./person.ts";
 
 describe("parsePersonRouteId & personRoutePath", () => {
-	it("parses tmdb prefixed, bare numeric, and name-based ids", () => {
+	it("parses tmdb prefixed, tvdb prefixed, bare numeric, and name-based ids", () => {
 		expect(parsePersonRouteId("tmdb:27163")).toEqual({
 			tmdbId: 27_163,
+			tvdbId: null,
 			name: null,
 		});
 		expect(parsePersonRouteId("27163")).toEqual({
 			tmdbId: 27_163,
+			tvdbId: null,
+			name: null,
+		});
+		expect(parsePersonRouteId("tvdb:8123")).toEqual({
+			tmdbId: null,
+			tvdbId: 8123,
 			name: null,
 		});
 		expect(parsePersonRouteId("name:Keanu Reeves")).toEqual({
 			tmdbId: null,
+			tvdbId: null,
 			name: "Keanu Reeves",
 		});
 		expect(parsePersonRouteId("Keanu Reeves")).toEqual({
 			tmdbId: null,
+			tvdbId: null,
 			name: "Keanu Reeves",
 		});
 		expect(parsePersonRouteId("0")).toEqual({
 			tmdbId: null,
+			tvdbId: null,
 			name: "0",
 		});
 		expect(parsePersonRouteId("name:   ")).toEqual({
 			tmdbId: null,
+			tvdbId: null,
 			name: null,
 		});
 	});
 
 	it("builds encoded person route paths", () => {
-		expect(personRoutePath({ tmdbId: 6384, name: "Keanu Reeves" })).toBe(
-			"person/tmdb%3A6384?name=Keanu+Reeves",
+		expect(
+			personRoutePath({
+				tmdbId: 6384,
+				name: "Keanu Reeves",
+				from: { type: "movie", id: "tt0133093" },
+			}),
+		).toBe("person/tmdb%3A6384?name=Keanu+Reeves");
+		expect(personRoutePath({ tvdbId: 8123, name: "Someone" })).toBe(
+			"person/tvdb%3A8123?name=Someone",
 		);
 		expect(
 			personRoutePath({
@@ -57,6 +76,12 @@ describe("parsePersonRouteId & personRoutePath", () => {
 		expect(personRoutePath({ name: "Keanu Reeves" })).toBe(
 			"person/name%3AKeanu%20Reeves",
 		);
+		expect(
+			personRoutePath({
+				name: "Mads Mikkelsen",
+				from: { type: "movie", id: "tt1211837" },
+			}),
+		).toBe("person/name%3AMads%20Mikkelsen?from=movie%3Att1211837");
 	});
 });
 
@@ -513,6 +538,13 @@ describe("TMDB & Wikidata search parsers", () => {
 							P4985: [{ mainsnak: { datavalue: { value: "6384" } } }],
 						},
 					},
+					Q294647: {
+						labels: { mul: { value: "Mads Mikkelsen" } },
+						descriptions: { en: { value: "Danish actor (born 1965)" } },
+						claims: {
+							P4985: [{ mainsnak: { datavalue: { value: "1019" } } }],
+						},
+					},
 					Q999: {
 						labels: { en: { value: "Duplicate" } },
 						claims: {
@@ -531,7 +563,7 @@ describe("TMDB & Wikidata search parsers", () => {
 					},
 				},
 			},
-			["Q43416", "Q1079", "Q999", "Q998", "Q_MISSING"],
+			["Q43416", "Q294647", "Q1079", "Q999", "Q998", "Q_MISSING"],
 		);
 		expect(hits).toEqual([
 			{
@@ -541,6 +573,64 @@ describe("TMDB & Wikidata search parsers", () => {
 				photo: null,
 				knownFor: "Canadian actor (born 1964)",
 			},
+			{
+				id: "tmdb:1019",
+				tmdbId: 1019,
+				name: "Mads Mikkelsen",
+				photo: null,
+				knownFor: "Danish actor (born 1965)",
+			},
 		]);
+	});
+
+	it("matches cast, directors, and writers in app_extras and maps tvdb person meta", () => {
+		const meta: Meta = {
+			id: "tt1375666",
+			type: "movie",
+			name: "Inception",
+			app_extras: {
+				cast: [
+					{
+						name: "Zoë Kravitz",
+						tmdbId: 37_153,
+						photo: "https://img/zoe.jpg",
+					},
+				],
+				directors: [
+					{
+						name: "Christopher Nolan",
+						tmdbId: 525,
+						photo: "https://img/nolan.jpg",
+					},
+				],
+			},
+		};
+		expect(matchPersonInMetaExtras(meta, "zoe kravitz")).toEqual({
+			name: "Zoë Kravitz",
+			tmdbId: 37_153,
+			photo: "https://img/zoe.jpg",
+			knownFor: "Acting",
+		});
+		expect(matchPersonInMetaExtras(meta, "Christopher Nolan")).toEqual({
+			name: "Christopher Nolan",
+			tmdbId: 525,
+			photo: "https://img/nolan.jpg",
+			knownFor: "Directing",
+		});
+		expect(matchPersonInMetaExtras(meta, "Unknown Person")).toBeNull();
+
+		const tvdbPerson = mapAddonPersonMeta({
+			id: "tvdb:8123",
+			type: "person",
+			name: "TVDB Person",
+			ids: { tvdb: "8123" },
+			credits: [],
+		});
+		expect(tvdbPerson).toMatchObject({
+			id: "tvdb:8123",
+			tmdbId: null,
+			tvdbId: 8123,
+			name: "TVDB Person",
+		});
 	});
 });
