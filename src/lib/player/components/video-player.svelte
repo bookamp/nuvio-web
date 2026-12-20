@@ -243,12 +243,17 @@
 			return;
 		}
 		const targetSrc = src;
-		void fixSource("video").then((fixed) => {
-			if (!fixed && src === targetSrc && !fatalError) {
-				fatalError = m.player_error_unsupported();
-				transport.loading = false;
-				onUnplayable?.(transport.currentTime || startTime);
+		untrack(() => {
+			if (media.fixing) {
+				return;
 			}
+			void fixSource("video").then((fixed) => {
+				if (!(fixed || media.fixing) && src === targetSrc && !fatalError) {
+					fatalError = m.player_error_unsupported();
+					transport.loading = false;
+					onUnplayable?.(transport.currentTime || startTime);
+				}
+			});
 		});
 	});
 

@@ -255,20 +255,29 @@ function createSourceFix(
 			if (!(el && src) || src.toLowerCase().includes(".m3u8") || active()) {
 				return Promise.resolve(false);
 			}
+			// When video is already known to be blocked and server transcoding is
+			// on, a speculative `"probe"` issues the exact same server request as
+			// `"video"` — normalize it so both share one in-flight FFmpeg probe.
+			const effectiveReason: FixReason =
+				reason === "probe" &&
+				deps.serverTranscodeEnabled?.() &&
+				deps.videoCodecBlocked?.()
+					? "video"
+					: reason;
 			// Deduplicate identical or already-escalated probes, but never let a
 			// speculative `"probe"` swallow an explicit `"container"`/`"silent"`/`"video"` failure.
 			if (
 				probing?.src === src &&
-				(probing.reason === reason || probing.reason !== "probe")
+				(probing.reason === effectiveReason || probing.reason !== "probe")
 			) {
 				return probing.result;
 			}
-			const result = probe(src, el, reason).finally(() => {
+			const result = probe(src, el, effectiveReason).finally(() => {
 				if (probing?.result === result) {
 					probing = null;
 				}
 			});
-			probing = { src, reason, result };
+			probing = { src, reason: effectiveReason, result };
 			return result;
 		},
 	};
