@@ -197,7 +197,7 @@ describe("player transcode endpoints when server transcoding is enabled", () => 
 	});
 
 	it("deletes sessions and streams video responses with ffmpeg error logging", async () => {
-		const delRes = DELETE({
+		const delRes = await DELETE({
 			params: { id: "sess-1" },
 			locals: localsWith(true),
 		} as never);
@@ -225,7 +225,7 @@ describe("player transcode endpoints when server transcoding is enabled", () => 
 				return stream;
 			},
 		);
-		const getRes = GET({
+		const getRes = await GET({
 			params: { id: "sess-1" },
 			url: new URL(
 				"http://localhost/api/player/transcode/sess-1/stream?start=12.5&audio=1",
