@@ -17,10 +17,17 @@ import { load } from "./+layout.server.ts";
 
 function call(
 	profileId: number | null,
-	pinEnabled = false,
-	onDisk = false,
-	pinVerified = false,
-	serverTranscode = false,
+	{
+		pinEnabled = false,
+		onDisk = false,
+		pinVerified = false,
+		serverTranscode = false,
+	}: {
+		pinEnabled?: boolean;
+		onDisk?: boolean;
+		pinVerified?: boolean;
+		serverTranscode?: boolean;
+	} = {},
 ) {
 	const services = new Container("test")
 		.provide(LOCAL_DOWNLOADS, onDisk ? ({} as never) : null)
@@ -52,7 +59,7 @@ describe("(app) layout", () => {
 
 	it("says whether downloads go to a folder on this computer", async () => {
 		await expect(call(2)).resolves.toMatchObject({ downloadsOnDisk: false });
-		await expect(call(2, false, true)).resolves.toMatchObject({
+		await expect(call(2, { onDisk: true })).resolves.toMatchObject({
 			downloadsOnDisk: true,
 		});
 	});
@@ -61,7 +68,7 @@ describe("(app) layout", () => {
 		await expect(call(2)).resolves.toMatchObject({
 			serverTranscodeEnabled: false,
 		});
-		await expect(call(2, false, false, false, true)).resolves.toMatchObject({
+		await expect(call(2, { serverTranscode: true })).resolves.toMatchObject({
 			serverTranscodeEnabled: true,
 		});
 	});
@@ -70,11 +77,13 @@ describe("(app) layout", () => {
 		const picker = { status: 303, location: "profiles?redirectTo=%2Flibrary" };
 		await expect(call(null)).rejects.toMatchObject(picker);
 		await expect(call(3)).rejects.toMatchObject(picker);
-		await expect(call(2, true)).rejects.toMatchObject(picker);
+		await expect(call(2, { pinEnabled: true })).rejects.toMatchObject(picker);
 	});
 
 	it("loads a PIN-locked profile once verified for this browser session", async () => {
-		await expect(call(2, true, false, true)).resolves.toMatchObject({
+		await expect(
+			call(2, { pinEnabled: true, pinVerified: true }),
+		).resolves.toMatchObject({
 			profile: { profile_index: 2, pin_enabled: true },
 		});
 	});
