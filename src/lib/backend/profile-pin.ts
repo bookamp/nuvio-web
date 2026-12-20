@@ -154,6 +154,9 @@ export function setProfilePinRecord(
 	pin: string,
 	currentPin: string | null,
 ): void {
+	if (!/^\d{4}$/.test(pin)) {
+		throw new BackendRpcError(400, "22023", "PIN must be exactly 4 digits");
+	}
 	const row = requireProfile(ctx.db, ctx.userId, ctx.profileId);
 	assertCurrentPinValid(ctx.db, row, currentPin, ctx.now);
 	const hash = hashProfilePin(pin);

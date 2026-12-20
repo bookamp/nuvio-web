@@ -82,8 +82,9 @@ export interface VerifyProfilePinResult {
 
 export interface ManageProfilePinResult {
 	ok: boolean;
-	reason?: "invalid_pin" | "locked" | "unsupported";
+	reason?: "invalid_pin" | "locked" | "unsupported" | "rejected";
 	retryAfterSeconds: number;
+	message?: string;
 }
 
 // Addons

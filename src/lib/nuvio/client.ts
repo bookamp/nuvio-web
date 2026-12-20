@@ -351,7 +351,7 @@ export class NuvioClient {
 			this.#managePin("set_profile_pin", {
 				p_profile_id: profileId,
 				p_pin: pin,
-				p_current_pin: currentPin ?? null,
+				...(currentPin == null ? {} : { p_current_pin: currentPin }),
 			}),
 		clearPin: (
 			profileId: number,
@@ -359,7 +359,7 @@ export class NuvioClient {
 		): Promise<ManageProfilePinResult> =>
 			this.#managePin("clear_profile_pin", {
 				p_profile_id: profileId,
-				p_current_pin: currentPin ?? null,
+				...(currentPin == null ? {} : { p_current_pin: currentPin }),
 			}),
 	};
 
@@ -374,16 +374,9 @@ export class NuvioClient {
 			});
 			return { ok: true, retryAfterSeconds: 0 };
 		} catch (err) {
-			if (err instanceof NuvioApiError) {
-				if (err.status === 429) {
-					return { ok: false, reason: "locked", retryAfterSeconds: 60 };
-				}
-				if (err.status === 404) {
-					return { ok: false, reason: "unsupported", retryAfterSeconds: 0 };
-				}
-				if (err.status === 400 || err.status === 401 || err.status === 403) {
-					return { ok: false, reason: "invalid_pin", retryAfterSeconds: 0 };
-				}
+			const mapped = mapManagePinApiError(err, params.p_current_pin != null);
+			if (mapped) {
+				return mapped;
 			}
 			throw err;
 		}
@@ -613,4 +606,28 @@ function retryDelayMs(response: Response): number {
 
 function profileScope(profileId?: number): { p_profile_id?: number } {
 	return profileId === undefined ? {} : { p_profile_id: profileId };
+}
+
+function mapManagePinApiError(
+	err: unknown,
+	hasCurrentPin: boolean,
+): ManageProfilePinResult | null {
+	if (!(err instanceof NuvioApiError)) {
+		return null;
+	}
+	if (err.status === 429) {
+		return { ok: false, reason: "locked", retryAfterSeconds: 60 };
+	}
+	if (err.status === 404) {
+		return { ok: false, reason: "unsupported", retryAfterSeconds: 0 };
+	}
+	if (err.status === 400 || err.status === 401 || err.status === 403) {
+		return {
+			ok: false,
+			reason: hasCurrentPin ? "invalid_pin" : "rejected",
+			retryAfterSeconds: 0,
+			message: err.message,
+		};
+	}
+	return null;
 }

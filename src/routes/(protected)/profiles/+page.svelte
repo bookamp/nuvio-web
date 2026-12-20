@@ -9,6 +9,7 @@
 	import * as Dialog from "#lib/components/ui/dialog/index.js";
 	import * as Field from "#lib/components/ui/field/index.js";
 	import { Input } from "#lib/components/ui/input/index.js";
+	import { PinInput } from "#lib/components/ui/pin-input/index.js";
 	import { Spinner } from "#lib/components/ui/spinner/index.js";
 	import { Switch } from "#lib/components/ui/switch/index.js";
 	import * as Tabs from "#lib/components/ui/tabs/index.js";
@@ -94,6 +95,8 @@
 	let editColor = $state("#2563EB");
 	let editAvatarId = $state<string | undefined>(undefined);
 	let editUsesPrimaryAddons = $state(false);
+	let editPin = $state("");
+	let unlockPin = $state("");
 	let editTab = $state<"details" | "pin">("details");
 
 	const editNameIssue = $derived(
@@ -112,7 +115,13 @@
 		editColor = profile.avatar_color_hex || "#2563EB";
 		editAvatarId = profile.avatar_id ?? undefined;
 		editUsesPrimaryAddons = profile.uses_primary_addons;
+		editPin = "";
 		editTab = "details";
+	}
+
+	function openUnlock(profile: ProfileView) {
+		unlockPin = "";
+		unlocking = profile;
 	}
 </script>
 
@@ -172,7 +181,7 @@
 			{:else if profile.pin_enabled}
 				<button
 					type="button"
-					onclick={() => (unlocking = profile)}
+					onclick={() => openUnlock(profile)}
 					class="group flex w-full max-w-36 flex-col sm:w-28 items-center gap-3 rounded-2xl p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					<div
@@ -375,7 +384,7 @@
 				</Tabs.List>
 
 				<Tabs.Content value="details" class="mt-0">
-					<form {...updateProfile}>
+					<form {...updateProfile} novalidate>
 						<input
 							{...updateProfile.fields.profileId.as(
 								"hidden",
@@ -466,12 +475,10 @@
 					{#if editing.pin_enabled && !(data.pinVerified && data.profileId === editing.profile_index)}
 						<Field.Field data-invalid={editPinIssue ? true : undefined}>
 							<Field.FieldLabel for="edit-pin">{m.profiles_pin_label()}</Field.FieldLabel>
-							<Input
+							<PinInput
 								id="edit-pin"
-								inputmode="numeric"
-								autocomplete="off"
-								placeholder={m.profiles_pin_placeholder()}
 								{...updateProfile.fields.pin.as("password")}
+								bind:value={editPin}
 							/>
 							<Field.FieldDescription>
 								{m.profiles_pin_edit_hint()}
@@ -519,7 +526,7 @@
 
 				<Tabs.Content value="pin" class="mt-0">
 					{#key editing.profile_index}
-						<ProfilePinSection profile={editing} />
+						<ProfilePinSection profile={editing} active={editTab === "pin"} />
 					{/key}
 				</Tabs.Content>
 			</Tabs.Root>
@@ -582,7 +589,7 @@
 		{#if unlocking}
 			{@const unlockForm = selectProfile.for(`pin-${unlocking.profile_index}`)}
 			{@const pinIssue = unlockForm.fields.pin.issues()?.[0]?.message}
-			<form {...unlockForm}>
+			<form {...unlockForm} novalidate>
 				<input
 					{...unlockForm.fields.profileId.as(
 						"hidden",
@@ -596,13 +603,11 @@
 						<Field.FieldLabel for="unlock-pin">
 							{m.profiles_pin_label()}
 						</Field.FieldLabel>
-						<Input
+						<PinInput
 							id="unlock-pin"
-							inputmode="numeric"
-							autocomplete="off"
 							autofocus
-							placeholder={m.profiles_pin_placeholder()}
 							{...unlockForm.fields.pin.as("password")}
+							bind:value={unlockPin}
 						/>
 						{#if pinIssue}
 							<Field.FieldError>{pinIssue}</Field.FieldError>

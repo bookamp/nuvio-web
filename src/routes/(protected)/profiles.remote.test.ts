@@ -462,4 +462,135 @@ describe("setProfilePin & clearProfilePin", () => {
 			clearProfilePin({ profileId: 2, currentPin: "0000" }, issue),
 		).rejects.toMatchObject({ payload: { field: "currentPin" } });
 	});
+
+	it("handles missing targets, locked/unsupported responses, and RPC errors on PIN forms", async () => {
+		profiles.list.mockResolvedValue([profile(1)]);
+
+		await expect(
+			setProfilePin(
+				{ profileId: 2, currentPin: "", newPin: "1234", confirmPin: "1234" },
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "newPin" } });
+
+		await expect(
+			clearProfilePin({ profileId: 2, currentPin: "1234" }, issue),
+		).rejects.toMatchObject({ location: "profiles" });
+
+		await expect(deleteProfile({ profileId: 2 }, issue)).rejects.toMatchObject({
+			location: "profiles",
+		});
+
+		profiles.list.mockResolvedValue([
+			profile(1),
+			profile(2, { pin_enabled: true }),
+		]);
+
+		await expect(
+			clearProfilePin({ profileId: 2, currentPin: "   " }, issue),
+		).rejects.toMatchObject({ payload: { field: "currentPin" } });
+
+		profiles.setPin.mockResolvedValue({
+			ok: false,
+			reason: "unsupported",
+			retryAfterSeconds: 0,
+		});
+		await expect(
+			setProfilePin(
+				{
+					profileId: 2,
+					currentPin: "1234",
+					newPin: "5678",
+					confirmPin: "5678",
+				},
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "newPin" } });
+
+		profiles.list.mockResolvedValue([profile(1), profile(2)]);
+		profiles.setPin.mockResolvedValue({
+			ok: false,
+			reason: "rejected",
+			retryAfterSeconds: 0,
+			message: "PIN must be 4 digits",
+		});
+		await expect(
+			setProfilePin(
+				{
+					profileId: 2,
+					currentPin: "",
+					newPin: "5678",
+					confirmPin: "5678",
+				},
+				issue,
+			),
+		).rejects.toMatchObject({
+			payload: { field: "newPin", msg: "PIN must be 4 digits" },
+		});
+		profiles.list.mockResolvedValue([
+			profile(1),
+			profile(2, { pin_enabled: true }),
+		]);
+
+		profiles.setPin.mockResolvedValue({
+			ok: false,
+			reason: "locked",
+			retryAfterSeconds: 45,
+		});
+		await expect(
+			setProfilePin(
+				{
+					profileId: 2,
+					currentPin: "1234",
+					newPin: "5678",
+					confirmPin: "5678",
+				},
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "currentPin" } });
+
+		profiles.setPin.mockRejectedValue(new Error("boom"));
+		await expect(
+			setProfilePin(
+				{
+					profileId: 2,
+					currentPin: "1234",
+					newPin: "5678",
+					confirmPin: "5678",
+				},
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "newPin" } });
+
+		profiles.clearPin.mockRejectedValue(new Error("boom"));
+		await expect(
+			clearProfilePin({ profileId: 2, currentPin: "1234" }, issue),
+		).rejects.toMatchObject({ payload: { field: "currentPin" } });
+	});
+
+	it("handles locked retry and verifyPin network failures on selectProfile", async () => {
+		profiles.list.mockResolvedValue([
+			profile(1),
+			profile(2, { pin_enabled: true }),
+		]);
+
+		profiles.verifyPin.mockResolvedValue({
+			unlocked: false,
+			retryAfterSeconds: 30,
+		});
+		await expect(
+			selectProfile(
+				{ profileId: 2, redirectTo: "/", remember: false, pin: "1234" },
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "pin" } });
+
+		profiles.verifyPin.mockRejectedValue(new Error("network"));
+		await expect(
+			selectProfile(
+				{ profileId: 2, redirectTo: "/", remember: false, pin: "1234" },
+				issue,
+			),
+		).rejects.toMatchObject({ payload: { field: "pin" } });
+	});
 });

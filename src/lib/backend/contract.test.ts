@@ -412,6 +412,13 @@ describe("profiles", () => {
 			p_profiles: [{ profile_index: 1, name: "Main" }],
 		});
 
+		expect(await client.profiles.setPin(1, "123456")).toEqual({
+			ok: false,
+			reason: "rejected",
+			retryAfterSeconds: 0,
+			message: "PIN must be exactly 4 digits",
+		});
+
 		expect(await client.profiles.setPin(1, "1234")).toEqual({
 			ok: true,
 			retryAfterSeconds: 0,

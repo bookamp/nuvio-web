@@ -18,7 +18,7 @@ const profilePin = v.optional(v.string(), "");
 const pinCode = v.pipe(
 	v.string(),
 	v.trim(),
-	v.regex(/^\d{4,8}$/, () => m.profiles_pin_format()),
+	v.regex(/^\d{4}$/, () => m.profiles_pin_format()),
 );
 
 // The picker's "remember" switch: "1" or "", and remembered when the field is absent.
@@ -219,8 +219,9 @@ export const updateProfile = form(
 
 function mapManagePinError(res: {
 	ok: boolean;
-	reason?: "invalid_pin" | "locked" | "unsupported";
+	reason?: "invalid_pin" | "locked" | "unsupported" | "rejected";
 	retryAfterSeconds: number;
+	message?: string;
 }): string | null {
 	if (res.ok) {
 		return null;
@@ -232,6 +233,9 @@ function mapManagePinError(res: {
 	}
 	if (res.reason === "unsupported") {
 		return m.profiles_pin_manage_unsupported();
+	}
+	if (res.reason === "rejected") {
+		return res.message?.trim() || m.profiles_pin_manage_failed();
 	}
 	return m.profiles_pin_invalid();
 }
@@ -271,7 +275,11 @@ export const setProfilePin = form(
 		}
 		const message = mapManagePinError(result);
 		if (message) {
-			if (result.reason === "unsupported") {
+			if (
+				!target.pin_enabled ||
+				result.reason === "unsupported" ||
+				result.reason === "rejected"
+			) {
 				invalid(issue.newPin(message));
 			}
 			invalid(issue.currentPin(message));
