@@ -202,9 +202,8 @@ rejected message. The details stay in the server log.
 The **Settings** tab also holds the opt-in toggle for server-side `ffmpeg`
 fallback transcoding (off by default). Enabling it allows the player to fall
 back to `/api/player/transcode*` for codecs the browser cannot decode directly.
-If `ffmpeg` and `ffprobe` are missing from `PATH` (for example in the default
-image built without `INSTALL_FFMPEG=true`), the toggle stays disabled until both
-binaries are installed on the host or container.
+If `ffmpeg` and `ffprobe` are missing from `PATH`, the toggle stays disabled
+until both binaries are installed on the host or container.
 
 ## Storage
 

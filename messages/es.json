@@ -177,7 +177,7 @@
 	"admin_transcode_description": "Permite remuxear y transcodificar con ffmpeg como respaldo cuando el navegador no puede decodificar un stream directamente. Desactivado por defecto para mantener los medios en el navegador o reproductor externo.",
 	"admin_transcode_disable": "Desactivar transcodificación",
 	"admin_transcode_enable": "Activar transcodificación",
-	"admin_transcode_missing_ffmpeg": "No se encontraron ffmpeg y ffprobe en el PATH. Instala ffmpeg en el host o recompila el contenedor con INSTALL_FFMPEG=true para habilitar esta opción.",
+	"admin_transcode_missing_ffmpeg": "No se encontraron ffmpeg y ffprobe en el PATH. Instala ambos en el host para habilitar esta opción.",
 	"admin_transcode_off": "Transcodificación en el servidor desactivada",
 	"admin_transcode_off_summary": "Todos los streams se reproducen directamente en el navegador o se envían a un reproductor externo.",
 	"admin_transcode_on": "Transcodificación en el servidor activada",

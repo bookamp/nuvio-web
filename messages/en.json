@@ -177,7 +177,7 @@
 	"admin_transcode_description": "Allows fallback ffmpeg remuxing and transcoding when a user's browser cannot decode a stream directly. Off by default so streamed media stays in the browser or external player.",
 	"admin_transcode_disable": "Disable transcoding",
 	"admin_transcode_enable": "Enable transcoding",
-	"admin_transcode_missing_ffmpeg": "ffmpeg and ffprobe were not found on PATH. Install ffmpeg on the host or rebuild the container with INSTALL_FFMPEG=true to enable this option.",
+	"admin_transcode_missing_ffmpeg": "ffmpeg and ffprobe were not found on PATH. Install both on the host to enable this option.",
 	"admin_transcode_off": "Server transcoding off",
 	"admin_transcode_off_summary": "All streams play directly in the browser or hand off to an external player.",
 	"admin_transcode_on": "Server transcoding enabled",
