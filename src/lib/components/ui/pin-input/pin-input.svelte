@@ -1,17 +1,30 @@
 <script lang="ts">
 	import EyeIcon from "@lucide/svelte/icons/eye";
 	import EyeOffIcon from "@lucide/svelte/icons/eye-off";
-	import { PinInput as PinInputPrimitive, REGEXP_ONLY_DIGITS } from "bits-ui";
-	import type { HTMLInputAttributes } from "svelte/elements";
+	import {
+		PinInput as PinInputPrimitive,
+		type PinInputRootProps,
+		REGEXP_ONLY_DIGITS,
+	} from "bits-ui";
 	import { Button } from "#lib/components/ui/button/index.js";
 	import { m } from "#lib/i18n/index.js";
 	import { cn } from "#lib/utils.js";
 	import { extractPinDigits, PIN_LENGTH } from "./pin-otp-helpers.js";
 
 	type Props = Omit<
-		HTMLInputAttributes,
-		"maxlength" | "pattern" | "type" | "value"
+		PinInputRootProps,
+		| "children"
+		| "inputId"
+		| "inputRef"
+		| "maxlength"
+		| "pattern"
+		| "ref"
+		| "size"
+		| "type"
+		| "value"
 	> & {
+		id?: string;
+		ref?: HTMLInputElement | null;
 		value?: string;
 		revealed?: boolean;
 		showToggle?: boolean;
@@ -20,6 +33,8 @@
 		onBackspaceEmpty?: () => void;
 		class?: string;
 		"data-slot"?: string;
+		// Accept HTML input `type` when spreading form field props (ignored internally).
+		type?: string;
 	};
 
 	let {
@@ -31,6 +46,7 @@
 		size = "default",
 		onComplete,
 		onBackspaceEmpty,
+		type: _ignoredType,
 		class: className,
 		disabled = false,
 		autofocus = false,
