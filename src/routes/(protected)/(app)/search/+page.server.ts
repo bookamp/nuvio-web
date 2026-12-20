@@ -48,7 +48,7 @@ export const load: PageServerLoad = ({ url, locals, parent }) => {
 			: personDeps.then((deps) => searchPeople(term, deps)).catch(() => []);
 
 	// When catalog search finds no titles (e.g. clicking or searching an actor's
-	// name like "Ornella Muti"), pull the top matching person's full bio and
+	// name like "Keanu Reeves"), pull the top matching person's full bio and
 	// filmography inline so `/search?q=...` renders them immediately.
 	const featuredPerson =
 		results === null || people === null || personDeps === null

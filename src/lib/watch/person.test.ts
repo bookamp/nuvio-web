@@ -25,19 +25,27 @@ describe("parsePersonRouteId & personRoutePath", () => {
 			tmdbId: 27_163,
 			name: null,
 		});
-		expect(parsePersonRouteId("name:Ornella Muti")).toEqual({
+		expect(parsePersonRouteId("name:Keanu Reeves")).toEqual({
 			tmdbId: null,
-			name: "Ornella Muti",
+			name: "Keanu Reeves",
 		});
-		expect(parsePersonRouteId("Ornella Muti")).toEqual({
+		expect(parsePersonRouteId("Keanu Reeves")).toEqual({
 			tmdbId: null,
-			name: "Ornella Muti",
+			name: "Keanu Reeves",
+		});
+		expect(parsePersonRouteId("0")).toEqual({
+			tmdbId: null,
+			name: "0",
+		});
+		expect(parsePersonRouteId("name:   ")).toEqual({
+			tmdbId: null,
+			name: null,
 		});
 	});
 
 	it("builds encoded person route paths", () => {
-		expect(personRoutePath({ tmdbId: 27_163, name: "Ornella Muti" })).toBe(
-			"person/tmdb%3A27163?name=Ornella+Muti",
+		expect(personRoutePath({ tmdbId: 6384, name: "Keanu Reeves" })).toBe(
+			"person/tmdb%3A6384?name=Keanu+Reeves",
 		);
 		expect(
 			personRoutePath({
@@ -46,8 +54,8 @@ describe("parsePersonRouteId & personRoutePath", () => {
 				preferCrew: true,
 			}),
 		).toBe("person/tmdb%3A592210?name=Gianluigi+Calderone&preferCrew=1");
-		expect(personRoutePath({ name: "Ornella Muti" })).toBe(
-			"person/name%3AOrnella%20Muti",
+		expect(personRoutePath({ name: "Keanu Reeves" })).toBe(
+			"person/name%3AKeanu%20Reeves",
 		);
 	});
 });
@@ -55,14 +63,14 @@ describe("parsePersonRouteId & personRoutePath", () => {
 describe("castMembersFromMeta", () => {
 	it("merges app_extras.cast with flat cast names without duplicates", () => {
 		const members = castMembersFromMeta({
-			cast: ["Ornella Muti", "Gabriele Ferzetti", "Extra Actor"],
+			cast: ["Keanu Reeves", "Gabriele Ferzetti", "Extra Actor"],
 			app_extras: {
 				cast: [
 					{
-						name: "Ornella Muti",
-						character: "Eugenia Rutelli",
+						name: "Keanu Reeves",
+						character: "Jack Traven",
 						photo: "https://image.tmdb.org/t/p/w276_and_h350_face/abc.jpg",
-						tmdbId: 27_163,
+						tmdbId: 6384,
 					},
 					{
 						name: "Gabriele Ferzetti",
@@ -76,10 +84,10 @@ describe("castMembersFromMeta", () => {
 
 		expect(members).toEqual([
 			{
-				name: "Ornella Muti",
-				character: "Eugenia Rutelli",
+				name: "Keanu Reeves",
+				character: "Jack Traven",
 				photo: "https://image.tmdb.org/t/p/w276_and_h350_face/abc.jpg",
-				tmdbId: 27_163,
+				tmdbId: 6384,
 			},
 			{
 				name: "Gabriele Ferzetti",
@@ -89,6 +97,7 @@ describe("castMembersFromMeta", () => {
 			},
 			{ name: "Extra Actor" },
 		]);
+		expect(castMembersFromMeta(null)).toEqual([]);
 	});
 });
 
@@ -120,9 +129,9 @@ describe("mapAddonPersonMeta", () => {
 		const meta: Meta = {
 			id: "tmdb:27163",
 			type: "person",
-			name: "Ornella Muti",
-			description: "Italian actress.",
-			poster: "https://image.tmdb.org/t/p/h632/muti.jpg",
+			name: "Keanu Reeves",
+			description: "Canadian actor.",
+			poster: "https://image.tmdb.org/t/p/h632/reeves.jpg",
 			birthday: "1955-03-09",
 			birthPlace: "Roma, Italy",
 			ids: { tmdb: "27163", imdb: "nm0001560" },
@@ -330,43 +339,189 @@ describe("mapTmdbPersonDetail & mergePersonDetails", () => {
 });
 
 describe("TMDB & Wikidata search parsers", () => {
-	it("maps TMDB search results", () => {
+	it("maps TMDB search results and skips duplicates or invalid entries", () => {
+		expect(mapTmdbPersonSearch(null)).toEqual([]);
 		const hits = mapTmdbPersonSearch({
 			results: [
 				{
-					id: 27_163,
-					name: "Ornella Muti",
-					profile_path: "/muti.jpg",
+					id: 6384,
+					name: "Keanu Reeves",
+					profile_path: "/reeves.jpg",
 					known_for_department: "Acting",
-					known_for: [{ title: "Flash Gordon" }],
+					known_for: [{ title: "The Matrix" }],
+				},
+				{
+					id: 6384,
+					name: "Keanu Reeves",
+				},
+				{
+					id: 0,
+					name: "Invalid",
+				},
+				{
+					id: 99,
+					name: "",
+					known_for_department: null,
+					known_for: [{ name: "Show Only" }],
+				},
+				{
+					id: 100,
+					name: "Dept Only",
+					known_for_department: "Directing",
+					known_for: [],
+				},
+				{
+					id: 101,
+					name: "Titles Only",
+					known_for_department: null,
+					known_for: [{ name: "TV Credit" }],
 				},
 			],
 		});
 		expect(hits).toEqual([
 			{
-				id: "tmdb:27163",
-				tmdbId: 27_163,
-				name: "Ornella Muti",
-				photo: "https://image.tmdb.org/t/p/w500/muti.jpg",
-				knownFor: "Acting · Flash Gordon",
+				id: "tmdb:6384",
+				tmdbId: 6384,
+				name: "Keanu Reeves",
+				photo: "https://image.tmdb.org/t/p/w500/reeves.jpg",
+				knownFor: "Acting · The Matrix",
+			},
+			{
+				id: "tmdb:100",
+				tmdbId: 100,
+				name: "Dept Only",
+				photo: null,
+				knownFor: "Directing",
+			},
+			{
+				id: "tmdb:101",
+				tmdbId: 101,
+				name: "Titles Only",
+				photo: null,
+				knownFor: "TV Credit",
 			},
 		]);
+		expect(personAge(null, null)).toBeNull();
+		expect(personAge("bad-date", null)).toBeNull();
+		expect(
+			personAge("1800-01-01", null, new Date("2026-01-01T00:00:00Z")),
+		).toBeNull();
+		expect(shouldPreferCrewCredits(null)).toBe(false);
+		expect(shouldPreferCrewCredits("Directing")).toBe(true);
+		expect(shouldPreferCrewCredits("Acting")).toBe(false);
+
+		const many = mapTmdbPersonSearch({
+			results: Array.from({ length: 12 }, (_, idx) => ({
+				id: idx + 1,
+				name: `Actor ${idx + 1}`,
+			})),
+		});
+		expect(many).toHaveLength(8);
+
+		expect(
+			mergePersonDetails(
+				{
+					id: "name:Unknown",
+					tmdbId: null,
+					imdbId: null,
+					name: "Unknown",
+					biography: null,
+					birthday: null,
+					deathday: null,
+					placeOfBirth: null,
+					profilePhoto: null,
+					knownFor: null,
+					movieCredits: [],
+					tvCredits: [],
+				},
+				{
+					id: "",
+					tmdbId: 42,
+					imdbId: "nm0042",
+					name: "Known",
+					biography: "Bio",
+					birthday: "1980-01-01",
+					deathday: "2020-01-01",
+					placeOfBirth: "City",
+					profilePhoto: "https://img/p.jpg",
+					knownFor: null,
+					movieCredits: [],
+					tvCredits: [],
+				},
+			),
+		).toMatchObject({
+			id: "name:Unknown",
+			tmdbId: 42,
+			imdbId: "nm0042",
+			name: "Known",
+			biography: "Bio",
+			deathday: "2020-01-01",
+			knownFor: null,
+		});
+		expect(
+			mergePersonDetails(
+				{
+					id: "tmdb:7",
+					tmdbId: 7,
+					imdbId: null,
+					name: "Keep Name",
+					biography: null,
+					birthday: null,
+					deathday: null,
+					placeOfBirth: null,
+					profilePhoto: null,
+					knownFor: "Acting",
+					movieCredits: [],
+					tvCredits: [],
+				},
+				{
+					id: "tmdb:7",
+					tmdbId: 7,
+					imdbId: null,
+					name: "Unknown",
+					biography: null,
+					birthday: null,
+					deathday: null,
+					placeOfBirth: null,
+					profilePhoto: null,
+					knownFor: null,
+					movieCredits: [],
+					tvCredits: [],
+				},
+			),
+		).toMatchObject({ name: "Keep Name", knownFor: "Acting" });
 	});
 
 	it("parses Wikidata search ids and P4985 TMDB person claims", () => {
+		expect(parseWikidataSearchIds(null)).toEqual([]);
+		expect(parseWikidataSearchIds({})).toEqual([]);
 		const ids = parseWikidataSearchIds({
-			search: [{ id: "Q166562" }, { id: "Q1079" }],
+			search: [{ id: "Q43416" }, { id: "Q1079" }, { id: "bad" }, null as never],
 		});
-		expect(ids).toEqual(["Q166562", "Q1079"]);
+		expect(ids).toEqual(["Q43416", "Q1079"]);
+
+		expect(parseWikidataPersonEntities(null, ids)).toEqual([]);
+		expect(parseWikidataPersonEntities({}, ids)).toEqual([]);
 
 		const hits = parseWikidataPersonEntities(
 			{
 				entities: {
-					Q166562: {
-						labels: { en: { value: "Ornella Muti" } },
-						descriptions: { en: { value: "Italian actress (born 1955)" } },
+					Q43416: {
+						labels: { en: { value: "Keanu Reeves" } },
+						descriptions: { en: { value: "Canadian actor (born 1964)" } },
 						claims: {
-							P4985: [{ mainsnak: { datavalue: { value: "27163" } } }],
+							P4985: [{ mainsnak: { datavalue: { value: "6384" } } }],
+						},
+					},
+					Q999: {
+						labels: { en: { value: "Duplicate" } },
+						claims: {
+							P4985: [{ mainsnak: { datavalue: { value: "6384" } } }],
+						},
+					},
+					Q998: {
+						claims: {
+							P4985: [{ mainsnak: { datavalue: { value: "777" } } }],
 						},
 					},
 					Q1079: {
@@ -376,15 +531,15 @@ describe("TMDB & Wikidata search parsers", () => {
 					},
 				},
 			},
-			ids,
+			["Q43416", "Q1079", "Q999", "Q998", "Q_MISSING"],
 		);
 		expect(hits).toEqual([
 			{
-				id: "tmdb:27163",
-				tmdbId: 27_163,
-				name: "Ornella Muti",
+				id: "tmdb:6384",
+				tmdbId: 6384,
+				name: "Keanu Reeves",
 				photo: null,
-				knownFor: "Italian actress (born 1955)",
+				knownFor: "Canadian actor (born 1964)",
 			},
 		]);
 	});
