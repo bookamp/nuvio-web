@@ -77,9 +77,8 @@ disk. See [Downloads and offline](downloads).
 Server-side fallback transcoding is off by default so streamed media stays in
 the browser or hands off to an external player, and the default container image
 omits `ffmpeg`. Self-hosters who want fallback transcoding can build with
-`--build-arg INSTALL_FFMPEG=true` (or provide `ffmpeg` and `ffprobe` on
-`PATH`) and enable **Server-side transcoding** on the [Admin](admin) **Settings**
-tab.
+`--build-arg INSTALL_FFMPEG=true` (or provide `ffmpeg` and `ffprobe` on `PATH`)
+and enable **Server-side transcoding** on the [Admin](admin) **Settings** tab.
 
 ## Admin surface
 

@@ -112,7 +112,7 @@ writes a download anywhere, so a hosted instance can't be made to fill its disk.
 
 ## Server-side transcoding (opt-in)
 
-By default, nuvio-web keeps streamed media in the browser or hands it off to a
+By default, the app keeps streamed media in the browser or hands it off to a
 player on the user's device: the default container image omits `ffmpeg`, and
 `/api/player/transcode*` returns `404` before parsing requests or touching
 upstream URLs. When an admin enables **Server-side transcoding** in `/admin`
