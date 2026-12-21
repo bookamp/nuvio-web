@@ -46,6 +46,29 @@ async function resolvePersonFromOriginTitle(
 	return null;
 }
 
+function toDirectPersonSummary(item: {
+	type: string;
+	id: string;
+	name: string;
+	poster?: string;
+}): PersonSummary | null {
+	if (item.type !== "person") {
+		return null;
+	}
+	const parsed = parsePersonRouteId(item.id);
+	if (!(parsed.tmdbId || parsed.tvdbId)) {
+		return null;
+	}
+	return {
+		id: parsed.tmdbId ? `tmdb:${parsed.tmdbId}` : `tvdb:${parsed.tvdbId}`,
+		tmdbId: parsed.tmdbId,
+		...(parsed.tvdbId ? { tvdbId: parsed.tvdbId } : {}),
+		name: item.name,
+		photo: item.poster ?? null,
+		knownFor: null,
+	};
+}
+
 function firstDirectPersonCatalogHit(
 	catalogHits: Array<{
 		addonId: string;
@@ -53,20 +76,11 @@ function firstDirectPersonCatalogHit(
 	}>,
 ): PersonSummary | null {
 	for (const hit of catalogHits) {
-		const item = hit.metas.find((entry) => entry.type === "person");
-		if (!item) {
-			continue;
-		}
-		const parsed = parsePersonRouteId(item.id);
-		if (parsed.tmdbId || parsed.tvdbId) {
-			return {
-				id: parsed.tmdbId ? `tmdb:${parsed.tmdbId}` : `tvdb:${parsed.tvdbId}`,
-				tmdbId: parsed.tmdbId,
-				...(parsed.tvdbId ? { tvdbId: parsed.tvdbId } : {}),
-				name: item.name,
-				photo: item.poster ?? null,
-				knownFor: null,
-			};
+		for (const item of hit.metas) {
+			const summary = toDirectPersonSummary(item);
+			if (summary) {
+				return summary;
+			}
 		}
 	}
 	return null;

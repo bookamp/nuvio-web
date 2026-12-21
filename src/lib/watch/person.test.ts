@@ -590,6 +590,8 @@ describe("TMDB & Wikidata search parsers", () => {
 			name: "Inception",
 			app_extras: {
 				cast: [
+					{ name: "No ID" },
+					{ name: "   ", tmdbId: 1 },
 					{
 						name: "Zoë Kravitz",
 						tmdbId: 37_153,
@@ -605,7 +607,15 @@ describe("TMDB & Wikidata search parsers", () => {
 				],
 			},
 		};
+		expect(matchPersonInMetaExtras(null, "Mads")).toBeNull();
+		expect(matchPersonInMetaExtras(meta, "   ")).toBeNull();
 		expect(matchPersonInMetaExtras(meta, "zoe kravitz")).toEqual({
+			name: "Zoë Kravitz",
+			tmdbId: 37_153,
+			photo: "https://img/zoe.jpg",
+			knownFor: "Acting",
+		});
+		expect(matchPersonInMetaExtras(meta, "Kravitz")).toEqual({
 			name: "Zoë Kravitz",
 			tmdbId: 37_153,
 			photo: "https://img/zoe.jpg",

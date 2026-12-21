@@ -231,6 +231,29 @@ describe("AddonRegistry catalogs", () => {
 			"https://addon.example/other/manifest.json",
 		);
 	});
+
+	it("discovers person meta addons and searchable people_search catalogs", () => {
+		const reg = new AddonRegistry([
+			installed({
+				manifest: manifest({
+					id: "aio.person",
+					types: ["movie", "person"],
+					resources: ["catalog", "meta"],
+					idPrefixes: ["tmdb:", "tvdb:"],
+					catalogs: [
+						{ type: "movie", id: "top", extraSupported: ["search"] },
+						{ type: "movie", id: "people_search", extraSupported: ["search"] },
+						{ type: "series", id: "people_search.series" },
+					],
+				}),
+			}),
+		]);
+		expect(reg.hasPersonMetaProvider()).toBe(true);
+		expect(reg.personMetaAddons()).toHaveLength(1);
+		expect(reg.personSearchCatalogs().map((ref) => ref.catalog.id)).toEqual([
+			"people_search",
+		]);
+	});
 });
 
 describe("buildRegistry", () => {

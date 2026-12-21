@@ -906,4 +906,249 @@ describe("person-data", () => {
 			},
 		]);
 	});
+
+	it("handles direct person hits, origin fallback without person meta, probe filtering, and TVDB+TMDB merge", async () => {
+		const { resolvePersonViaAddons } = await import("./person-addon.ts");
+
+		// 1. Direct person hits (`tmdb:` and `tvdb:`) and ignored non-person hit in people_search
+		const directClient = {
+			getMeta: vi.fn(async () => null),
+			getCatalog: vi.fn(async () => ({
+				metas: [
+					{ id: "tt1", type: "movie", name: "Ignore Movie" },
+					{ id: "bad", type: "person", name: "Bad ID" },
+					{
+						id: "tvdb:99",
+						type: "person",
+						name: "Direct TVDB",
+						poster: "https://93.184.216.34/tvdb.jpg",
+					},
+				],
+			})),
+		};
+		const catalogRef = {
+			addonId: "aio",
+			addon: {
+				url: "http://192.168.1.50/manifest.json",
+				name: "AIO",
+				enabled: true,
+				sortOrder: 0,
+				baseUrl: "http://192.168.1.50",
+				manifest: {
+					id: "aio",
+					name: "AIO",
+					version: "1.0.0",
+					types: ["movie"],
+					resources: ["catalog"],
+					catalogs: [],
+				},
+			},
+			catalog: {
+				id: "people_search",
+				type: "movie",
+				extraSupported: ["search"],
+			},
+		};
+		const fakeRegistry = {
+			idOf: (a: { manifest: { id: string } }) => a.manifest.id,
+			personMetaAddons: () => [],
+			personSearchCatalogs: () => [catalogRef],
+			providersFor: () => [
+				{ manifest: { id: "cinemeta" } },
+				{ manifest: { id: "fallback" } },
+			],
+		};
+
+		expect(
+			await resolvePersonViaAddons("Direct TVDB", {
+				client: directClient as never,
+				registry: fakeRegistry as never,
+			}),
+		).toEqual({
+			id: "tvdb:99",
+			tmdbId: null,
+			tvdbId: 99,
+			name: "Direct TVDB",
+			photo: "https://93.184.216.34/tvdb.jpg",
+			knownFor: null,
+		});
+
+		// 2. Origin fallback without personMetaAddons falls through to slice(1) provider, then probe filtering
+		const probeClient = {
+			getMeta: vi.fn(async (_type: string, id: string) => {
+				if (id === "tt1211837" || id === "tt1") {
+					throw new Error("meta failed");
+				}
+				return {
+					meta: {
+						id,
+						type: "movie",
+						name: "Probe Movie",
+						app_extras: { cast: [{ name: "Someone Else", tmdbId: 7 }] },
+					},
+				};
+			}),
+			getCatalog: vi.fn(async () => ({
+				metas: [
+					{ id: "other:1", type: "other", name: "Other" },
+					{ id: "tt1", type: "movie", name: "Movie 1" },
+					{ id: "tt1", type: "movie", name: "Movie 1 Dup" },
+					{ id: "tt2", type: "series", name: "Series 2" },
+					{ id: "tt3", type: "movie", name: "Movie 3 Skipped" },
+				],
+			})),
+		};
+		expect(
+			await resolvePersonViaAddons("Missing Person", {
+				client: probeClient as never,
+				registry: fakeRegistry as never,
+				from: { type: "movie", id: "tt1211837" },
+			}),
+		).toBeNull();
+		// getCatalog only called once, getMeta called for origin fallback + 2 deduplicated probes
+		expect(probeClient.getMeta).toHaveBeenCalledTimes(3);
+
+		// 3. Rejecting getCatalog, no getCatalog, and no personSearchCatalogs return null cleanly
+		expect(
+			await resolvePersonViaAddons("Catalog Error", {
+				client: {
+					getMeta: vi.fn(async () => null),
+					getCatalog: vi.fn(async () => {
+						throw new Error("catalog error");
+					}),
+				} as never,
+				registry: fakeRegistry as never,
+			}),
+		).toBeNull();
+		expect(
+			await resolvePersonViaAddons("Anyone", {
+				client: { getMeta: vi.fn(async () => null) } as never,
+				registry: fakeRegistry as never,
+			}),
+		).toBeNull();
+		expect(
+			await resolvePersonViaAddons("Anyone", {
+				client: probeClient as never,
+				registry: { ...fakeRegistry, personSearchCatalogs: () => [] } as never,
+			}),
+		).toBeNull();
+
+		// 4. TVDB person detail merges with TMDB when addonDetail includes tmdbId and tmdbApiKey is set
+		const tvdbWithTmdb = await pullPersonDetail({
+			id: "tvdb:8123",
+			deps: {
+				tmdbApiKey: "v3key",
+				cache: new MemoryCache(),
+				client: {
+					getMeta: vi.fn(async () => ({
+						addon: { manifest: { id: "aio", name: "AIO" } },
+						meta: {
+							id: "tvdb:8123",
+							type: "person",
+							name: "Merged Actor",
+							ids: { tvdb: "8123", tmdb: "6384" },
+							credits: [],
+						},
+					})) as never,
+				},
+				fetchImpl: vi.fn(async (input: string | URL | Request) => {
+					const url = String(input);
+					if (url.includes("/person/6384/combined_credits")) {
+						return new Response(JSON.stringify({ cast: [], crew: [] }), {
+							status: 200,
+						});
+					}
+					if (url.includes("/person/6384")) {
+						return new Response(
+							JSON.stringify({
+								id: 6384,
+								name: "Merged Actor",
+								biography: "TMDB bio merged with TVDB.",
+							}),
+							{ status: 200 },
+						);
+					}
+					return new Response(null, { status: 404 });
+				}) as unknown as typeof fetch,
+			},
+		});
+		expect(tvdbWithTmdb?.biography).toBe("TMDB bio merged with TVDB.");
+
+		// 5. Defensive error guards on addon search + TMDB enrichment in pullPersonDetail & blank wiki name
+		const emptyNameSearch = await searchPeople("Blank Hit", {
+			cache: new MemoryCache(),
+			client: {
+				getMeta: vi.fn(async () => null),
+				getCatalog: vi.fn(async () => ({
+					metas: [{ id: "tmdb:555", type: "person", name: "   " }],
+				})),
+			} as never,
+			registry: fakeRegistry as never,
+			fetchImpl: vi.fn(
+				async () => new Response(null, { status: 404 }),
+			) as unknown as typeof fetch,
+		});
+		expect(emptyNameSearch[0]?.id).toBe("tmdb:555");
+
+		const brokenAddonSearch = await searchPeople("Fallback Query", {
+			cache: new MemoryCache(),
+			from: { type: "movie", id: "tt123" },
+			client: { getMeta: vi.fn(async () => null) } as never,
+			registry: {
+				...fakeRegistry,
+				personMetaAddons: () => {
+					throw new Error("broken registry");
+				},
+			} as never,
+			fetchImpl: vi.fn(
+				async () => new Response(null, { status: 404 }),
+			) as unknown as typeof fetch,
+		});
+		expect(brokenAddonSearch).toEqual([]);
+
+		const throwingTmdbCache = {
+			get: vi.fn(async (key: string) => {
+				if (key.startsWith("person:tmdb:")) {
+					throw new Error("cache down");
+				}
+			}),
+			set: vi.fn(async () => undefined),
+		};
+		const tmdbCatchDetail = await pullPersonDetail({
+			id: "tmdb:6384",
+			deps: {
+				tmdbApiKey: "v3key",
+				cache: throwingTmdbCache as never,
+				client: { getMeta: vi.fn(async () => null) } as never,
+				fetchImpl: vi.fn(
+					async () => new Response(null, { status: 404 }),
+				) as unknown as typeof fetch,
+			},
+		});
+		expect(tmdbCatchDetail).toBeNull();
+
+		const tvdbTmdbCatchDetail = await pullPersonDetail({
+			id: "tvdb:8123",
+			deps: {
+				tmdbApiKey: "v3key",
+				cache: throwingTmdbCache as never,
+				client: {
+					getMeta: vi.fn(async () => ({
+						addon: { manifest: { id: "aio", name: "AIO" } },
+						meta: {
+							id: "tvdb:8123",
+							type: "person",
+							name: "Catch Actor",
+							ids: { tvdb: "8123", tmdb: "6384" },
+							credits: [],
+						},
+					})) as never,
+				},
+				fetchImpl: vi.fn(
+					async () => new Response(null, { status: 404 }),
+				) as unknown as typeof fetch,
+			},
+		});
+		expect(tvdbTmdbCatchDetail?.id).toBe("tmdb:6384");
+	});
 });
