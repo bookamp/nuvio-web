@@ -10,8 +10,8 @@ import {
 import { canSignIn, isLocked } from "#lib/admin/admin-data.js";
 import {
 	allowCustomBackendsUnlessSet,
-	BUILTIN_BOOT_URL,
 	type BackendPolicy,
+	BUILTIN_BOOT_URL,
 	isBannedBackend,
 	isDefaultBackend,
 	isDefaultBackendSeeded,
