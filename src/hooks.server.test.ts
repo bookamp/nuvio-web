@@ -38,7 +38,10 @@ const { FakeApiError, admin, backends, session, store } = vi.hoisted(() => ({
 		allowCustomUnlessSet: vi.fn(),
 		seedDefaultUnlessSet: vi.fn(),
 		withPublishableKey: vi.fn(
-			async (backend: { url: string; publishableKey: string }) =>
+			async (backend: {
+				url: string;
+				publishableKey: string;
+			}): Promise<{ url: string; publishableKey: string } | null> =>
 				backend.publishableKey ? backend : { ...backend, publishableKey: "k" },
 		),
 	},
@@ -474,13 +477,16 @@ describe("init", () => {
 		backends.withPublishableKey
 			.mockReset()
 			.mockImplementation(
-				async (backend: { url: string; publishableKey: string }) =>
+				async (backend: {
+					url: string;
+					publishableKey: string;
+				}): Promise<{ url: string; publishableKey: string } | null> =>
 					backend.publishableKey
 						? backend
 						: { ...backend, publishableKey: "k" },
 			);
 		database.tryConnect.mockReset().mockReturnValue(null);
-		vi.mocked(logger.warn).mockClear();
+		(logger.warn as ReturnType<typeof vi.fn>).mockClear();
 	});
 
 	it("does nothing when the database is unavailable or boot env vars are unset", async () => {
