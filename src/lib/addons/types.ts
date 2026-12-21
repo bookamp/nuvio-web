@@ -105,6 +105,8 @@ export interface Meta extends MetaPreview {
 	status?: string;
 	videos?: MetaVideo[];
 	trailerStreams?: Array<{ title?: string; ytId: string }>;
+	/** Addon folder hub (`type: "collection"`): nested catalog pointers on the same addon. */
+	collection?: MetaCollection;
 	behaviorHints?: {
 		defaultVideoId?: string;
 		hasScheduledVideos?: boolean;
@@ -139,6 +141,16 @@ export interface Stream {
 	};
 }
 
+export interface MetaCollectionSource {
+	type: ContentType;
+	catalogId: string;
+	name?: string;
+}
+
+export interface MetaCollection {
+	sources?: MetaCollectionSource[];
+}
+
 export interface Subtitle {
 	id: string;
 	url: string;
@@ -154,6 +166,8 @@ export interface CatalogQuery {
 	search?: string;
 	genre?: string;
 	skip?: number;
+	/** Look up an unlisted catalog id (such as `meta.collection.sources`) on `addonId`. */
+	allowUnlisted?: boolean;
 }
 
 export interface AddonError {

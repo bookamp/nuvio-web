@@ -1290,5 +1290,9 @@
 	"auth_target_server": "Dieser Server",
 	"auth_target_change": "Ändern",
 	"auth_credentials_note_backend": "Dein Passwort wird nur einmal zur Anmeldung an {host} übermittelt und hier nie gespeichert.",
-	"auth_credentials_note_server": "Dein Konto liegt auf diesem Server; sein Passwort wird nur als Hash gespeichert."
+	"auth_credentials_note_server": "Dein Konto liegt auf diesem Server; sein Passwort wird nur als Hash gespeichert.",
+	"collection_eyebrow": "Sammlung · {addon}",
+	"collection_empty": "In dieser Sammlung sind noch keine Titel verfügbar.",
+	"collection_load_more": "Mehr anzeigen ({count})",
+	"media_view_collection": "Sammlung öffnen"
 }

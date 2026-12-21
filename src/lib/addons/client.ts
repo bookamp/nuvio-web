@@ -46,6 +46,8 @@ import type {
 	AddonResourceName,
 	CatalogQuery,
 	Meta,
+	MetaCollection,
+	MetaCollectionSource,
 	MetaPreview,
 	MetaVideo,
 	ResourceExtra,
@@ -252,17 +254,60 @@ function peopleFromLinks(links: Meta["links"], category: string): string[] {
 	];
 }
 
+function normalizeCollectionSource(
+	entry: unknown,
+): MetaCollectionSource | null {
+	if (!entry || typeof entry !== "object") {
+		return null;
+	}
+	const item = entry as {
+		type?: unknown;
+		catalogId?: unknown;
+		name?: unknown;
+	};
+	const type = typeof item.type === "string" ? item.type.trim() : "";
+	const catalogId =
+		typeof item.catalogId === "string" ? item.catalogId.trim() : "";
+	if (!(type && catalogId)) {
+		return null;
+	}
+	const name =
+		typeof item.name === "string" && item.name.trim()
+			? item.name.trim()
+			: undefined;
+	return { type, catalogId, ...(name ? { name } : {}) };
+}
+
+function normalizeCollection(raw: unknown): MetaCollection | undefined {
+	if (!raw || typeof raw !== "object") {
+		return undefined;
+	}
+	const sourcesRaw = (raw as { sources?: unknown }).sources;
+	if (!Array.isArray(sourcesRaw)) {
+		return undefined;
+	}
+	const sources = uniqueBy(
+		sourcesRaw
+			.map(normalizeCollectionSource)
+			.filter((source): source is MetaCollectionSource => source !== null),
+		(source) => `${source.type}:${source.catalogId}`,
+	);
+	return sources.length > 0 ? { sources } : undefined;
+}
+
 function normalizeMeta(raw: Meta): Meta {
 	const links = raw.links;
 	const cast = stringList(raw.cast);
 	const director = stringList(raw.director);
 	const writer = stringList(raw.writer);
+	const collection = normalizeCollection(raw.collection);
 	return {
 		...raw,
 		genres: stringList(raw.genres),
 		cast: cast.length ? cast : peopleFromLinks(links, "Cast"),
 		director: director.length ? director : peopleFromLinks(links, "Directors"),
 		writer: writer.length ? writer : peopleFromLinks(links, "Writers"),
+		...(collection ? { collection } : { collection: undefined }),
 		videos: uniqueBy(
 			asArray<
 				MetaVideo & { name?: string; number?: number; description?: string }
@@ -333,12 +378,32 @@ export class AddonClient {
 		this.cache = cache;
 	}
 
+	private unlistedCatalogRef(
+		addonId: string,
+		type: string,
+		id: string,
+	): CatalogRef | undefined {
+		const addon = this.registry.findAddon(addonId);
+		if (!addon) {
+			return undefined;
+		}
+		const servesCatalog = addon.manifest.resources.some(
+			(entry) => (typeof entry === "string" ? entry : entry.name) === "catalog",
+		);
+		return servesCatalog
+			? { addon, addonId, catalog: { type, id } }
+			: undefined;
+	}
+
 	async getCatalog(
 		query: CatalogQuery,
 		addonId?: string,
 	): Promise<{ metas: MetaPreview[]; from: CatalogRef } | null> {
 		const ref = addonId
-			? this.registry.findCatalog(addonId, query.type, query.id)
+			? (this.registry.findCatalog(addonId, query.type, query.id) ??
+				(query.allowUnlisted
+					? this.unlistedCatalogRef(addonId, query.type, query.id)
+					: undefined))
 			: this.registry
 					.catalogs()
 					.find(

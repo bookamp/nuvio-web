@@ -1290,5 +1290,9 @@
 	"auth_target_server": "Este servidor",
 	"auth_target_change": "Cambiar",
 	"auth_credentials_note_backend": "Tu contraseña se envía una sola vez a {host} para iniciar sesión y nunca se guarda aquí.",
-	"auth_credentials_note_server": "Tu cuenta está en este servidor; su contraseña solo se guarda como hash."
+	"auth_credentials_note_server": "Tu cuenta está en este servidor; su contraseña solo se guarda como hash.",
+	"collection_eyebrow": "Colección · {addon}",
+	"collection_empty": "Todavía no hay títulos disponibles en esta colección.",
+	"collection_load_more": "Mostrar más ({count})",
+	"media_view_collection": "Abrir colección"
 }

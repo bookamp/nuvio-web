@@ -1290,5 +1290,9 @@
 	"auth_target_server": "This server",
 	"auth_target_change": "Change",
 	"auth_credentials_note_backend": "Your password goes to {host} once, to sign you in, and is never stored here.",
-	"auth_credentials_note_server": "Your account lives on this server; its password is only stored as a hash."
+	"auth_credentials_note_server": "Your account lives on this server; its password is only stored as a hash.",
+	"collection_eyebrow": "Collection · {addon}",
+	"collection_empty": "No titles available in this collection yet.",
+	"collection_load_more": "Show more ({count})",
+	"media_view_collection": "Open collection"
 }
