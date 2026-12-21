@@ -23,11 +23,7 @@
 	import PlaybackLoading from "#lib/player/components/playback-loading.svelte";
 	import UpNextCard from "#lib/player/components/up-next-card.svelte";
 	import VideoPlayer from "#lib/player/components/video-player.svelte";
-	import {
-		desktopEngine,
-		desktopMpv,
-		mpvSubtitles,
-	} from "#lib/player/desktop-mpv.js";
+	import { hasDesktopMpv, mpvSubtitles } from "#lib/player/desktop-mpv.js";
 	import {
 		externalPlayerHandoff,
 		prefersExternal,
@@ -275,9 +271,8 @@
 		browserCanPlayCodec(videoCodec) === "unsupported",
 	);
 	const canServerTranscode = $derived(Boolean(data.serverTranscodeEnabled));
-	const desktopMpvAvailable = Boolean(desktopEngine() || desktopMpv());
 	const browserBlocked = $derived(
-		canServerTranscode ? codecBlocked && desktopMpvAvailable : codecBlocked,
+		codecBlocked && (!canServerTranscode || hasDesktopMpv()),
 	);
 
 	// Settings send streams to an external app : the not-playable screen then
@@ -661,7 +656,13 @@
 	let videoElement = $state<HTMLVideoElement | null>(null);
 
 	let copied = $state(false);
-	async function copyWithToast(value: string, message: string) {
+	async function copyWithToast(
+		value: string | null | undefined,
+		message: string,
+	) {
+		if (!value) {
+			return;
+		}
 		try {
 			await navigator.clipboard.writeText(value);
 			copied = true;
@@ -671,16 +672,6 @@
 			toast.error(m.watch_copy_failed());
 		}
 	}
-
-	const playExternally = () =>
-		handoff?.kind === "copy"
-			? copyWithToast(handoff.url, m.watch_link_copied_paste())
-			: Promise.resolve();
-
-	const copyStreamLink = () =>
-		externalLink
-			? copyWithToast(externalLink, m.watch_stream_link_copied())
-			: Promise.resolve();
 </script>
 
 <!-- Always the dark palette: video is dark media, and the panels, pills and
@@ -928,13 +919,16 @@
         {:else if handoff?.kind === "copy"}
           <Button
             variant={preferExternal ? "default" : "secondary"}
-            onclick={playExternally}
+            onclick={() => copyWithToast(handoff.url, m.watch_link_copied_paste())}
           >
             <ExternalLinkIcon data-icon="inline-start" /> {m.common_play_external()}
           </Button>
         {/if}
         {#if externalLink}
-          <Button variant="ghost" onclick={copyStreamLink}>
+          <Button
+            variant="ghost"
+            onclick={() => copyWithToast(externalLink, m.watch_stream_link_copied())}
+          >
             <CopyIcon data-icon="inline-start" />
             {copied ? m.common_copied() : m.common_copy_link()}
           </Button>
