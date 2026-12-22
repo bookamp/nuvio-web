@@ -119,6 +119,25 @@ test.describe("default backend: builtin boot seeding and first-admin bootstrap",
 			page.getByRole("heading", { name: "Who's watching?" }),
 		).toBeVisible({ timeout: 15_000 });
 
+		// Built-in avatar catalog images load via same-origin paths (not boot `localhost`).
+		await page.getByRole("button", { name: "Add profile" }).click();
+		const createDialog = page.getByRole("dialog");
+		const sunAvatar = createDialog.locator('img[alt="Sun"]');
+		await expect(sunAvatar).toBeVisible();
+		await expect(sunAvatar).toHaveAttribute(
+			"src",
+			/^\/api\/nuvio\/storage\/v1\/object\/public\/avatars\/built-in\//,
+		);
+		await expect
+			.poll(() =>
+				sunAvatar.evaluate((img) => {
+					const el = img as HTMLImageElement;
+					return el.complete && el.naturalWidth > 0;
+				}),
+			)
+			.toBe(true);
+		await createDialog.getByRole("button", { name: "Cancel" }).click();
+
 		await page.goto("/admin?tab=backends");
 		const builtInCard = page.locator("[data-slot=card]", {
 			hasText: "Built-in backend",
