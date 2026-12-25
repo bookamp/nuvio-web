@@ -52,6 +52,7 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch }) => {
 			.map((entry) => ({
 				id: entry.id,
 				name: entry.display_name,
+				category: entry.category,
 				url: httpUrlOrNull(nuvio.avatarUrl(entry.storage_path)),
 				bgColor: safeColor(entry.bg_color),
 			})),

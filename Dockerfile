@@ -25,6 +25,7 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=build --chown=app:app /app/build /app/dist
+COPY --from=build --chown=app:app /app/src/lib/backend/avatar-assets /app/avatar-assets
 
 RUN mkdir -p /app/data && chown -R app:app /app/data
 

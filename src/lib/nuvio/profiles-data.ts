@@ -39,13 +39,18 @@ export function forgetProfiles(
 	return forget(cache, profilesKey(accountKey));
 }
 
-/** Nuvio's avatar catalog: the same for everyone, and it barely changes. */
+/** Nuvio's avatar catalog, scoped per backend so built-in and official catalogs don't collide. */
 export function pullAvatars(
 	nuvio: NuvioClient,
 	cache: Cache,
 ): Promise<AvatarCatalogEntry[]> {
-	return readThrough(cache, "avatars", AVATARS_TTL_MS, async () => ({
-		value: await nuvio.listAvatars(),
-		keep: true,
-	}));
+	return readThrough(
+		cache,
+		`avatars:${nuvio.baseUrl}`,
+		AVATARS_TTL_MS,
+		async () => ({
+			value: await nuvio.listAvatars(),
+			keep: true,
+		}),
+	);
 }

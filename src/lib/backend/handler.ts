@@ -12,7 +12,7 @@ import type { MailerService } from "#lib/services/mailer.service.js";
 import type { RateLimiter } from "#lib/services/rate-limit.service.js";
 import { BackendAccounts } from "./accounts.ts";
 import { BackendAuth, type Caller, type MailLinks } from "./auth.ts";
-import { avatarSvg } from "./avatars.ts";
+import { avatarAsset } from "./avatars.ts";
 import {
 	issueMessage,
 	json,
@@ -368,21 +368,22 @@ export class BuiltInBackend implements LocalBackend {
 	}
 
 	#avatar(path: string): Response {
-		const svg = avatarSvg(path);
-		if (svg === null) {
+		const asset = avatarAsset(path);
+		if (asset === null) {
 			return json(404, {
 				statusCode: "404",
 				error: "not_found",
 				message: "Object not found",
 			});
 		}
-		return new Response(svg, {
-			headers: {
-				"content-type": "image/svg+xml",
-				"cache-control": "public, max-age=86400",
-				"content-security-policy":
-					"default-src 'none'; style-src 'unsafe-inline'",
-			},
-		});
+		const headers: Record<string, string> = {
+			"content-type": asset.contentType,
+			"cache-control": "public, max-age=86400",
+		};
+		if (asset.contentType === "image/svg+xml") {
+			headers["content-security-policy"] =
+				"default-src 'none'; style-src 'unsafe-inline'";
+		}
+		return new Response(asset.body, { headers });
 	}
 }
