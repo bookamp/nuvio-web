@@ -260,6 +260,32 @@ describe("updateProfile", () => {
 		});
 	});
 
+	it("clears stale avatar_url when switching to a catalog avatarId", async () => {
+		profiles.list.mockResolvedValue([
+			profile(1, {
+				avatar_id: null,
+				avatar_url:
+					"https://api.nuvio.tv/storage/v1/object/public/avatars/old.png",
+			}),
+		]);
+		await expect(
+			updateProfile(
+				{
+					profileId: 1,
+					name: "P1",
+					colorHex: "#abcdef",
+					avatarId: "avatar_aang",
+				},
+				issue,
+			),
+		).rejects.toBeInstanceOf(Redirect);
+
+		expect(profiles.replace.mock.calls[0][0].p_profiles[0]).toMatchObject({
+			avatar_id: "avatar_aang",
+			avatar_url: null,
+		});
+	});
+
 	it("requires a valid PIN to edit a PIN-locked profile unless already verified", async () => {
 		profiles.list.mockResolvedValue([
 			profile(1),
