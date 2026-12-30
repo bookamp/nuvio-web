@@ -319,6 +319,24 @@ describe("optimistic writes", () => {
 			position: 5,
 			duration: 0,
 		});
+		sync.saveProgress({
+			contentId: "tt1",
+			contentType: "movie",
+			videoId: "tt1",
+			season: null,
+			episode: null,
+			position: 59,
+			duration: Number.POSITIVE_INFINITY,
+		});
+		sync.saveProgress({
+			contentId: "tt1",
+			contentType: "movie",
+			videoId: "tt1",
+			season: null,
+			episode: null,
+			position: 59,
+			duration: Number.NaN,
+		});
 		expect(sync.progress).toEqual([]);
 		expect(sync.mutated).toBe(false);
 	});

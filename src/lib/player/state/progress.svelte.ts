@@ -34,7 +34,9 @@ export function createProgressReporter(deps: ProgressDeps) {
 		// On unmount the media teardown (`load()` with no source) runs first.
 		const position =
 			video && video.readyState > 0 ? video.currentTime : deps.currentTime();
-		if (!(duration > 0 && Number.isFinite(position))) {
+		if (
+			!(Number.isFinite(duration) && duration > 0 && Number.isFinite(position))
+		) {
 			return;
 		}
 		if (position < 5 && furthest > 30) {

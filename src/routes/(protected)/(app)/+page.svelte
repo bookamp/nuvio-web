@@ -105,7 +105,12 @@
 		const base = new Map<string, ResumeBase>();
 		if (sync.authoritative) {
 			for (const row of sync.progress) {
-				if (row.duration <= 60_000 || row.position >= row.duration * 0.9) {
+				if (
+					!Number.isFinite(row.duration) ||
+					row.duration <= 60_000 ||
+					!Number.isFinite(row.position) ||
+					row.position >= row.duration * 0.9
+				) {
 					continue;
 				}
 				const existing = base.get(row.contentId);

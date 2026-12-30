@@ -326,6 +326,17 @@ export function historyRecordFromItem(item: WatchedItem): HistoryRecord {
  * `bootstrapped` is persisted alongside it, skipping the full snapshot and
  * flushing the previous account's queued writes into the new one).
  */
+/** True when a progress entry carries finite numbers and a positive duration. */
+export function isFiniteProgress(
+	input: Pick<ProgressInput, "duration" | "position">,
+): boolean {
+	return (
+		Number.isFinite(input.duration) &&
+		input.duration > 0 &&
+		Number.isFinite(input.position)
+	);
+}
+
 export function syncOwner(userId: string, profileId: number): string {
 	return `${userId}:${profileId}`;
 }
