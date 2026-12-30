@@ -16,8 +16,25 @@ export interface AllowlistEntry {
 	addedBy: string;
 }
 
+export interface HostFfmpegSettings {
+	enabled: boolean;
+	url: string;
+	token: string;
+}
+
+export interface HostFfmpegSettingsView {
+	enabled: boolean;
+	url: string;
+	tokenSet: boolean;
+}
+
+export const DEFAULT_HOST_FFMPEG_URL = "http://host.docker.internal:8787";
+
 const LOCK_KEY = "access.locked";
 const SERVER_TRANSCODE_KEY = "player.server_transcode";
+const HOST_FFMPEG_ENABLED_KEY = "player.host_ffmpeg_enabled";
+const HOST_FFMPEG_URL_KEY = "player.host_ffmpeg_url";
+const HOST_FFMPEG_TOKEN_KEY = "player.host_ffmpeg_token";
 
 /** How much of the sign-in event log is kept. Older rows are pruned on write. */
 export const SIGN_IN_EVENT_RETENTION_DAYS = 90;
@@ -108,6 +125,59 @@ export function setServerTranscodeSetting(
 	enabled: boolean,
 ): void {
 	writeBooleanSetting(db, SERVER_TRANSCODE_KEY, enabled);
+}
+
+function readStringSetting(db: Database, key: string): string {
+	const row = db.query("SELECT value FROM settings WHERE key = ?").get(key) as {
+		value: string;
+	} | null;
+	return row?.value ?? "";
+}
+
+function writeStringSetting(db: Database, key: string, value: string): void {
+	db.query(
+		`INSERT INTO settings (key, value) VALUES ($key, $value)
+		 ON CONFLICT(key) DO UPDATE SET value = $value`,
+	).run({ $key: key, $value: value });
+}
+
+export function readHostFfmpegSettings(db: Database): HostFfmpegSettings {
+	return {
+		enabled: readBooleanSetting(db, HOST_FFMPEG_ENABLED_KEY),
+		url: readStringSetting(db, HOST_FFMPEG_URL_KEY) || DEFAULT_HOST_FFMPEG_URL,
+		token: readStringSetting(db, HOST_FFMPEG_TOKEN_KEY),
+	};
+}
+
+export function readHostFfmpegView(db: Database): HostFfmpegSettingsView {
+	const current = readHostFfmpegSettings(db);
+	return {
+		enabled: current.enabled,
+		url: current.url,
+		tokenSet: current.token.length > 0,
+	};
+}
+
+export function saveHostFfmpegSettings(
+	db: Database,
+	input: {
+		enabled: boolean;
+		url: string;
+		token?: string;
+		clearToken?: boolean;
+	},
+): void {
+	writeBooleanSetting(db, HOST_FFMPEG_ENABLED_KEY, input.enabled);
+	writeStringSetting(
+		db,
+		HOST_FFMPEG_URL_KEY,
+		input.url.trim() || DEFAULT_HOST_FFMPEG_URL,
+	);
+	if (input.clearToken) {
+		writeStringSetting(db, HOST_FFMPEG_TOKEN_KEY, "");
+	} else if (input.token && input.token.trim().length > 0) {
+		writeStringSetting(db, HOST_FFMPEG_TOKEN_KEY, input.token.trim());
+	}
 }
 
 export function listAllowlist(db: Database): AllowlistEntry[] {

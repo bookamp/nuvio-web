@@ -1,5 +1,30 @@
 import type { PlayerTransportState } from "./transport-state.svelte.ts";
 
+type WebKitFullscreenVideo = HTMLVideoElement & {
+	webkitDisplayingFullscreen?: boolean;
+	webkitSupportsFullscreen?: boolean;
+	webkitEnterFullscreen?: () => void;
+	webkitExitFullscreen?: () => void;
+};
+
+function supportsElementFullscreen(target: Element): boolean {
+	return (
+		typeof target.requestFullscreen === "function" &&
+		document.fullscreenEnabled !== false
+	);
+}
+
+function tryWebKitFullscreen(video: HTMLVideoElement | null): void {
+	const wkVideo = video as WebKitFullscreenVideo | null;
+	if (
+		wkVideo &&
+		typeof wkVideo.webkitEnterFullscreen === "function" &&
+		wkVideo.webkitSupportsFullscreen !== false
+	) {
+		wkVideo.webkitEnterFullscreen();
+	}
+}
+
 /**
  * The transport actions the keyboard shortcuts and the transport controls
  * drive : play/pause, seek, volume, fullscreen, PiP, and the "hide the
@@ -57,14 +82,25 @@ export function createPlayerTransportActions(deps: {
 
 	async function toggleFullscreen() {
 		const target = deps.fullscreenTarget();
-		if (!target) {
-			return;
-		}
+		const wkVideo = deps.video() as WebKitFullscreenVideo | null;
 		if (document.fullscreenElement) {
 			await document.exitFullscreen();
-		} else {
-			await target.requestFullscreen();
+			return;
 		}
+		if (wkVideo?.webkitDisplayingFullscreen) {
+			wkVideo.webkitExitFullscreen?.();
+			return;
+		}
+		if (target && supportsElementFullscreen(target)) {
+			try {
+				await target.requestFullscreen();
+				return;
+			} catch {
+				tryWebKitFullscreen(wkVideo);
+				return;
+			}
+		}
+		tryWebKitFullscreen(wkVideo);
 	}
 
 	async function togglePip() {

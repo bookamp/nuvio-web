@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	browserCanOpenContainer,
 	browserCanPlayCodec,
 	browserDecodesDolby,
 	codecMimeProbe,
@@ -40,8 +41,18 @@ describe("browserCanPlayCodec", () => {
 		expect(browserCanPlayCodec("HEVC")).toBe("unsupported");
 	});
 
+	it("falls back to ManagedMediaSource.isTypeSupported when MediaSource is absent", () => {
+		vi.stubGlobal("MediaSource", undefined);
+		vi.stubGlobal("ManagedMediaSource", {
+			isTypeSupported: (type: string) => type.includes("hvc1"),
+		});
+		expect(browserCanPlayCodec("HEVC")).toBe("supported");
+		expect(browserCanPlayCodec("AV1")).toBe("unsupported");
+	});
+
 	it("is unknown when neither probe API exists", () => {
 		vi.stubGlobal("MediaSource", undefined);
+		vi.stubGlobal("ManagedMediaSource", undefined);
 		vi.stubGlobal("document", undefined);
 		expect(browserCanPlayCodec("HEVC")).toBe("unknown");
 	});
@@ -64,5 +75,53 @@ describe("browserDecodesDolby", () => {
 			}),
 		});
 		expect(browserDecodesDolby()).toBe(true);
+	});
+});
+
+describe("browserCanOpenContainer", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("returns unsupported for mkv when WebKit/Safari cannot open Matroska", () => {
+		vi.stubGlobal("document", {
+			createElement: () => ({
+				canPlayType: () => "",
+			}),
+		});
+		expect(
+			browserCanOpenContainer(
+				"https://cdn.example/resolve/torbox/movie.2026.x265.mkv?token=abc",
+			),
+		).toBe("unsupported");
+	});
+
+	it("returns supported when the browser reports support for Matroska", () => {
+		vi.stubGlobal("document", {
+			createElement: () => ({
+				canPlayType: (type: string) =>
+					type === "video/x-matroska" ? "maybe" : "",
+			}),
+		});
+		expect(browserCanOpenContainer("https://cdn.example/movie.MKV")).toBe(
+			"supported",
+		);
+	});
+
+	it("returns unknown for mp4, extensionless URLs, or missing DOM", () => {
+		expect(browserCanOpenContainer("https://cdn.example/movie.mkv")).toBe(
+			"unknown",
+		);
+		vi.stubGlobal("document", {
+			createElement: () => ({
+				canPlayType: () => "",
+			}),
+		});
+		expect(browserCanOpenContainer("https://cdn.example/movie.mp4")).toBe(
+			"unknown",
+		);
+		expect(browserCanOpenContainer("https://cdn.example/stream/12345")).toBe(
+			"unknown",
+		);
 	});
 });

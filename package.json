@@ -1,7 +1,7 @@
 {
 	"name": "nuvio-web",
 	"private": true,
-	"version": "1.0.45",
+	"version": "1.0.46",
 	"license": "AGPL-3.0-or-later",
 	"type": "module",
 	"packageManager": "bun@1.5.0",
@@ -17,6 +17,7 @@
 		"type-check": "bun run i18n && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./src/service-worker/tsconfig.json",
 		"nuvio:check": "bun run scripts/check-nuvio-spec.ts",
 		"nuvio:check:accept": "bun run scripts/check-nuvio-spec.ts --update",
+		"nuvio:avatars:sync": "bun run scripts/sync-nuvio-avatars.ts --update",
 		"nuvio:spec": "bun run scripts/build-nuvio-spec.ts",
 		"nuvio:spec:check": "bun run scripts/build-nuvio-spec.ts --check",
 		"test:unit": "vitest run",

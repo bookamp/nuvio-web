@@ -8,13 +8,17 @@ import { DatabaseService } from "#lib/services/database.service.js";
 import {
 	addToAllowlist,
 	canSignIn,
+	DEFAULT_HOST_FFMPEG_URL,
 	isLocked,
 	isOnAllowlist,
 	isServerTranscodeSettingEnabled,
 	listAllowlist,
 	normalizeEmail,
+	readHostFfmpegSettings,
+	readHostFfmpegView,
 	recordSignIn,
 	removeFromAllowlist,
+	saveHostFfmpegSettings,
 	setLocked,
 	setServerTranscodeSetting,
 } from "./admin-data.ts";
@@ -144,5 +148,55 @@ describe("server transcode setting", () => {
 		expect(isServerTranscodeSettingEnabled(db)).toBe(true);
 		setServerTranscodeSetting(db, false);
 		expect(isServerTranscodeSettingEnabled(db)).toBe(false);
+	});
+});
+
+describe("host ffmpeg settings", () => {
+	it("defaults disabled with standard Docker host URL and masks saved tokens in views", () => {
+		expect(readHostFfmpegSettings(db)).toEqual({
+			enabled: false,
+			url: DEFAULT_HOST_FFMPEG_URL,
+			token: "",
+		});
+		expect(readHostFfmpegView(db)).toEqual({
+			enabled: false,
+			url: DEFAULT_HOST_FFMPEG_URL,
+			tokenSet: false,
+		});
+
+		saveHostFfmpegSettings(db, {
+			enabled: true,
+			url: "http://192.168.1.233:8787",
+			token: "secret-token",
+		});
+		expect(readHostFfmpegSettings(db)).toEqual({
+			enabled: true,
+			url: "http://192.168.1.233:8787",
+			token: "secret-token",
+		});
+		expect(readHostFfmpegView(db)).toEqual({
+			enabled: true,
+			url: "http://192.168.1.233:8787",
+			tokenSet: true,
+		});
+
+		// Blank token leaves existing secret intact unless clearToken is checked
+		saveHostFfmpegSettings(db, {
+			enabled: true,
+			url: "http://host.docker.internal:8787",
+			token: "",
+		});
+		expect(readHostFfmpegSettings(db).token).toBe("secret-token");
+
+		saveHostFfmpegSettings(db, {
+			enabled: false,
+			url: "",
+			clearToken: true,
+		});
+		expect(readHostFfmpegSettings(db)).toEqual({
+			enabled: false,
+			url: DEFAULT_HOST_FFMPEG_URL,
+			token: "",
+		});
 	});
 });

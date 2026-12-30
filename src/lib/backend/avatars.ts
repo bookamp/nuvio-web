@@ -1,4 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AvatarCatalogEntry } from "#lib/nuvio/types.js";
+import officialAvatars from "./official-avatars.json" with { type: "json" };
 
 interface Avatar {
 	id: string;
@@ -6,6 +10,20 @@ interface Avatar {
 	background: string;
 	foreground: string;
 	shape: string;
+}
+
+export interface AvatarAsset {
+	body: string | ArrayBuffer;
+	contentType: "image/svg+xml" | "image/png";
+}
+
+const DOCKER_ASSETS_DIR = "/app/avatar-assets";
+const SOURCE_ASSETS_DIR = fileURLToPath(
+	new URL("./avatar-assets", import.meta.url),
+);
+
+function assetsDir(): string {
+	return existsSync(SOURCE_ASSETS_DIR) ? SOURCE_ASSETS_DIR : DOCKER_ASSETS_DIR;
 }
 
 const AVATARS: Avatar[] = [
@@ -92,8 +110,13 @@ function storagePath(avatar: Avatar): string {
 	return `built-in/${avatar.id}.svg`;
 }
 
+const OFFICIAL_AVATARS = officialAvatars as AvatarCatalogEntry[];
+const OFFICIAL_BY_PATH = new Map<string, AvatarCatalogEntry>(
+	OFFICIAL_AVATARS.map((entry) => [entry.storage_path, entry]),
+);
+
 export function avatarCatalog(): AvatarCatalogEntry[] {
-	return AVATARS.map((avatar, index) => ({
+	const builtIn = AVATARS.map((avatar, index) => ({
 		id: avatar.id,
 		display_name: avatar.name,
 		storage_path: storagePath(avatar),
@@ -103,6 +126,11 @@ export function avatarCatalog(): AvatarCatalogEntry[] {
 		bg_color: avatar.background,
 		created_at: CREATED_AT,
 	}));
+	const official = OFFICIAL_AVATARS.map((entry, index) => ({
+		...entry,
+		sort_order: AVATARS.length + index,
+	}));
+	return [...builtIn, ...official];
 }
 
 export function avatarSvg(path: string): string | null {
@@ -111,4 +139,24 @@ export function avatarSvg(path: string): string | null {
 		return null;
 	}
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256"><rect width="128" height="128" fill="${avatar.background}"/><g fill="${avatar.foreground}" color="${avatar.foreground}">${avatar.shape}</g></svg>`;
+}
+
+export function avatarAsset(path: string): AvatarAsset | null {
+	const svg = avatarSvg(path);
+	if (svg !== null) {
+		return { body: svg, contentType: "image/svg+xml" };
+	}
+	const entry = OFFICIAL_BY_PATH.get(path);
+	if (!entry) {
+		return null;
+	}
+	const file = join(assetsDir(), entry.storage_path);
+	if (!existsSync(file)) {
+		return null;
+	}
+	const buf = readFileSync(file);
+	return {
+		body: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+		contentType: "image/png",
+	};
 }

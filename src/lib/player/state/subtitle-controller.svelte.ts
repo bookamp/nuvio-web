@@ -17,16 +17,29 @@ export function createSubtitleController(deps: {
 	preferredLanguage: () => string;
 	initialOffset: () => number;
 	onOffset: (offset: number) => void;
+	hlsSubtitles?: () => boolean;
+	isUploadedAddonSubtitle?: (label: string) => boolean;
+	setHlsAddonSubtitle?: (
+		sub: {
+			key: string;
+			label: string;
+			language: string;
+			vtt: string;
+		} | null,
+	) => Promise<boolean>;
 }) {
 	const catalog = createSubtitleCatalog({
 		tracks: deps.tracks,
 		video: deps.video,
+		ignoreEmbeddedLabel: deps.isUploadedAddonSubtitle,
 	});
 	const selection = createSubtitleSelection({
 		catalog,
 		video: deps.video,
 		initialOffset: deps.initialOffset,
 		onOffset: deps.onOffset,
+		hlsSubtitles: deps.hlsSubtitles,
+		setHlsAddonSubtitle: deps.setHlsAddonSubtitle,
 	});
 	const shortcuts = createSubtitleShortcuts({
 		catalog,
@@ -61,6 +74,7 @@ export function createSubtitleController(deps: {
 		nudgeSubtitleOffset: selection.nudgeSubtitleOffset,
 		cycleCaption: shortcuts.cycleCaption,
 		trySelectPreferred: shortcuts.trySelectPreferred,
+		reassert: selection.reassert,
 		/** New source: its own tracks, choice and offset start over. */
 		reset() {
 			catalog.retireEmbedded();

@@ -131,6 +131,7 @@
       <SettingsTab
         locked={data.locked}
         serverTranscodeEnabled={data.serverTranscodeEnabled}
+        hostFfmpeg={data.hostFfmpeg}
         ffmpegAvailable={ffmpegAvailable.current}
         allowlist={data.allowlist}
         admins={data.admins}

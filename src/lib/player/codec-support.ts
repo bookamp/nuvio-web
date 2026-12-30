@@ -1,3 +1,5 @@
+import { resolveMediaSource } from "./transmux.ts";
+
 /**
  * Ask the browser whether it can decode a given video codec *before* handing a
  * source to `<video>` : the label-based `videoSupport` in `stream-format.ts` is
@@ -47,11 +49,7 @@ export function browserCanPlayCodec(codecLabel: string | null): CodecVerdict {
 		return "unsupported";
 	}
 
-	const mse = (
-		globalThis as {
-			MediaSource?: { isTypeSupported?: (type: string) => boolean };
-		}
-	).MediaSource;
+	const mse = resolveMediaSource()?.ctor;
 	if (mse?.isTypeSupported) {
 		return mse.isTypeSupported(mime) ? "supported" : "unsupported";
 	}
@@ -83,4 +81,47 @@ export function browserDecodesDolby(): boolean {
 	return ["ac-3", "ec-3"].some(
 		(codec) => probe.canPlayType(`audio/mp4; codecs="${codec}"`) !== "",
 	);
+}
+
+const CONTAINER_MIME_BY_EXT: ReadonlyArray<[RegExp, string]> = [
+	[/\.(?:mkv|mk3d|mka)$/, "video/x-matroska"],
+	[/\.avi$/, "video/x-msvideo"],
+	[/\.wmv$/, "video/x-ms-wmv"],
+	[/\.flv$/, "video/x-flv"],
+	[/\.(?:ts|m2ts|mts)$/, "video/mp2t"],
+];
+
+/**
+ * Does `<video>` open `url`'s container natively? Returns `"unsupported"` when
+ * the URL names a container (such as `.mkv` on WebKit/iOS) whose MIME type the
+ * browser rejects outright; `"unknown"` when there is no extension or DOM.
+ */
+export function browserCanOpenContainer(url: string): CodecVerdict {
+	if (
+		!url ||
+		typeof document === "undefined" ||
+		typeof document.createElement !== "function"
+	) {
+		return "unknown";
+	}
+	let pathname: string;
+	try {
+		pathname = new URL(url, "https://example.invalid").pathname.toLowerCase();
+	} catch {
+		return "unknown";
+	}
+	const match = CONTAINER_MIME_BY_EXT.find(([pattern]) =>
+		pattern.test(pathname),
+	);
+	if (!match) {
+		return "unknown";
+	}
+	const canPlay = document.createElement("video").canPlayType(match[1]);
+	if (canPlay === "probably" || canPlay === "maybe") {
+		return "supported";
+	}
+	if (canPlay === "") {
+		return "unsupported";
+	}
+	return "unknown";
 }

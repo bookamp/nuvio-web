@@ -2,12 +2,17 @@ import type Hls from "hls.js";
 import { untrack } from "svelte";
 import { m } from "#lib/i18n/index.js";
 import { preferredTrackIndex } from "#lib/player/audio-language.js";
+import { browserCanOpenContainer } from "#lib/player/codec-support.js";
 import {
 	type AudioTrackOption,
 	attachNativeAudioTracks,
 	type VideoWithAudioTracks,
 } from "#lib/player/media.js";
-import type { ServerTranscodeSession } from "#lib/player/server-transcode-session.js";
+import {
+	preferServerHls,
+	type ServerHlsSession,
+	type ServerTranscodeSession,
+} from "#lib/player/server-transcode-session.js";
 import type {
 	AudioPreference,
 	TransmuxReason,
@@ -15,7 +20,7 @@ import type {
 } from "#lib/player/transmux-session.js";
 
 export type FixReason = TransmuxReason | "video";
-type FixSession = TransmuxSession | ServerTranscodeSession;
+type FixSession = TransmuxSession | ServerTranscodeSession | ServerHlsSession;
 
 interface MediaDeps {
 	src: () => string;
@@ -23,6 +28,7 @@ interface MediaDeps {
 	/** New source: the component clears its own playback flags here. */
 	onLoad: () => void;
 	onFatal: (message: string) => void;
+	onAutoplayBlocked?: () => void;
 	/** The track to start on, applied once a source shows more than one. */
 	audioPreference: () => AudioPreference;
 	audioRisky?: () => boolean;
@@ -38,6 +44,7 @@ interface AttachHooks {
 	onFatal: (message: string) => void;
 	onAudio: (tracks: AudioTrackList, active: number) => void;
 	onHls: (instance: Hls | null) => void;
+	onAutoplayBlocked?: () => void;
 }
 
 /** A plain `src`: a direct file, or HLS the browser plays itself (Safari). */
@@ -135,7 +142,12 @@ function attachTransmux(
 	hooks: AttachHooks,
 ) {
 	hooks.onAudio(fix.session.audioTracks, fix.session.activeAudioTrack);
-	return fix.session.attach(el, fix.resumeAt, hooks.onFatal);
+	return fix.session.attach(
+		el,
+		fix.resumeAt,
+		hooks.onFatal,
+		hooks.onAutoplayBlocked,
+	);
 }
 
 interface AudioFix {
@@ -152,12 +164,18 @@ export async function openFixSession(
 		audioRisky: boolean;
 		serverTranscodeEnabled: boolean;
 		videoBlocked: boolean;
+		containerBlocked?: boolean;
+		skipBrowserTransmux?: boolean;
 		headers?: Record<string, string>;
+		startAt?: number;
 		prepareInBrowser?: typeof import("#lib/player/transmux-session.js").prepareTransmux;
 		prepareOnServer?: typeof import("#lib/player/server-transcode-session.js").prepareServerTranscode;
 	},
 ): Promise<FixSession | null> {
-	if (reason !== "video" && !options.videoBlocked) {
+	const useServerHlsOnly =
+		options.serverTranscodeEnabled &&
+		(options.skipBrowserTransmux ?? preferServerHls());
+	if (reason !== "video" && !options.videoBlocked && !useServerHlsOnly) {
 		const transmux = await (options.prepareInBrowser
 			? Promise.resolve(options.prepareInBrowser(src, reason, preference))
 			: import("#lib/player/transmux-session.js").then(({ prepareTransmux }) =>
@@ -171,13 +189,19 @@ export async function openFixSession(
 	if (!options.serverTranscodeEnabled) {
 		return null;
 	}
-	if (reason === "probe" && !options.audioRisky && !options.videoBlocked) {
+	if (
+		reason === "probe" &&
+		!options.audioRisky &&
+		!options.videoBlocked &&
+		!options.containerBlocked
+	) {
 		return null;
 	}
 	const serverOpts = {
 		headers: options.headers,
 		forceVideoTranscode: reason === "video" || options.videoBlocked,
 		forceAudioTranscode: reason === "silent",
+		startAt: options.startAt,
 	};
 	return (
 		options.prepareOnServer
@@ -187,6 +211,18 @@ export async function openFixSession(
 						prepareServerTranscode(src, preference, serverOpts),
 				)
 	).catch(() => null);
+}
+
+function skipNativeAttachment(
+	deps: Pick<MediaDeps, "serverTranscodeEnabled" | "videoCodecBlocked">,
+	src: string,
+	containerBlocked: boolean,
+): boolean {
+	return (
+		Boolean(deps.serverTranscodeEnabled?.()) &&
+		(Boolean(deps.videoCodecBlocked?.()) || containerBlocked) &&
+		!src.toLowerCase().includes(".m3u8")
+	);
 }
 
 /**
@@ -199,6 +235,7 @@ function createSourceFix(
 		MediaDeps,
 		| "src"
 		| "video"
+		| "onFatal"
 		| "audioPreference"
 		| "audioRisky"
 		| "serverTranscodeEnabled"
@@ -216,14 +253,27 @@ function createSourceFix(
 
 	async function probe(src: string, el: HTMLVideoElement, reason: FixReason) {
 		const serverTranscodeEnabled = Boolean(deps.serverTranscodeEnabled?.());
+		const videoBlocked =
+			serverTranscodeEnabled && Boolean(deps.videoCodecBlocked?.());
+		const containerBlocked = browserCanOpenContainer(src) === "unsupported";
+		const resumeAt =
+			el.currentTime > 0 ? el.currentTime : (deps.startTime?.() ?? 0);
 		const session = await openFixSession(src, reason, deps.audioPreference(), {
 			audioRisky: Boolean(deps.audioRisky?.()),
 			serverTranscodeEnabled,
-			videoBlocked:
-				serverTranscodeEnabled && Boolean(deps.videoCodecBlocked?.()),
+			videoBlocked,
+			containerBlocked,
 			headers: deps.requestHeaders?.(),
+			startAt: resumeAt,
 		});
 		if (!session) {
+			if (
+				deps.src() === src &&
+				deps.video() === el &&
+				skipNativeAttachment(deps, src, containerBlocked)
+			) {
+				deps.onFatal(m.player_error_unsupported());
+			}
 			return false;
 		}
 		if (deps.src() !== src || deps.video() !== el) {
@@ -234,8 +284,6 @@ function createSourceFix(
 			session.dispose();
 			return true;
 		}
-		const resumeAt =
-			el.currentTime > 0 ? el.currentTime : (deps.startTime?.() ?? 0);
 		fix = { src, session, resumeAt };
 		return true;
 	}
@@ -279,6 +327,38 @@ function createSourceFix(
 			});
 			probing = { src, reason: effectiveReason, result };
 			return result;
+		},
+	};
+}
+
+function createHlsSubtitleControls(active: () => AudioFix | null) {
+	return {
+		/** Native HLS on the server manages subtitles (addon + embedded WebVTT). */
+		get hlsSubtitles() {
+			const session = active()?.session;
+			return Boolean(session && "hlsManaged" in session && session.hlsManaged);
+		},
+		isUploadedAddonSubtitle(label: string) {
+			const session = active()?.session;
+			return Boolean(
+				session &&
+					"isUploadedAddonLabel" in session &&
+					session.isUploadedAddonLabel(label),
+			);
+		},
+		setHlsAddonSubtitle(
+			sub: {
+				key: string;
+				label: string;
+				language: string;
+				vtt: string;
+			} | null,
+		) {
+			const session = active()?.session;
+			if (!(session && "setAddonSubtitle" in session)) {
+				return Promise.resolve(false);
+			}
+			return session.setAddonSubtitle(sub);
 		},
 	};
 }
@@ -343,6 +423,7 @@ export function createPlayerMedia(deps: MediaDeps) {
 		onHls: (instance) => {
 			hls = instance;
 		},
+		onAutoplayBlocked: deps.onAutoplayBlocked,
 	};
 
 	$effect(() => {
@@ -351,10 +432,7 @@ export function createPlayerMedia(deps: MediaDeps) {
 		if (!(el && src)) {
 			return;
 		}
-		// Same source, new pipeline : playback state carries over.
 		const fix = sourceFix.active;
-		// Only the element, the source and the fix re-attach: the audio
-		// preference read on the way would tear the pipeline down on every pick.
 		return untrack(() => {
 			if (fix) {
 				return attachTransmux(el, fix, hooks);
@@ -363,11 +441,8 @@ export function createPlayerMedia(deps: MediaDeps) {
 			audioTracks = [];
 			activeAudioTrack = -1;
 			preferenceApplied = false;
-			if (
-				deps.serverTranscodeEnabled?.() &&
-				deps.videoCodecBlocked?.() &&
-				!src.toLowerCase().includes(".m3u8")
-			) {
+			const containerBlocked = browserCanOpenContainer(src) === "unsupported";
+			if (skipNativeAttachment(deps, src, containerBlocked)) {
 				return;
 			}
 			return src.toLowerCase().includes(".m3u8")
@@ -375,6 +450,8 @@ export function createPlayerMedia(deps: MediaDeps) {
 				: attachNative(el, src, hooks);
 		});
 	});
+
+	const hlsControls = createHlsSubtitleControls(() => sourceFix.active);
 
 	return {
 		get hls() {
@@ -399,6 +476,7 @@ export function createPlayerMedia(deps: MediaDeps) {
 		get convertingAudio() {
 			return Boolean(sourceFix.active?.session.converting);
 		},
+		...hlsControls,
 		fix: sourceFix.request,
 	};
 }

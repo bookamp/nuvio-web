@@ -180,3 +180,41 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 export function subtitleFontSize(size: SubtitleSize): string {
 	return size === "small" ? "3.2vh" : size === "large" ? "6vh" : "4.4vh";
 }
+
+const SUBTITLE_HEIGHT_RATIO: Record<SubtitleSize, number> = {
+	small: 0.032,
+	medium: 0.044,
+	large: 0.06,
+};
+
+const SUBTITLE_MIN_PX: Record<SubtitleSize, number> = {
+	small: 12,
+	medium: 14,
+	large: 17,
+};
+
+const SUBTITLE_FALLBACK_CSS: Record<SubtitleSize, string> = {
+	small: "min(3.2vh, 3.1vw)",
+	medium: "min(4.4vh, 3.8vw)",
+	large: "min(6vh, 4.6vw)",
+};
+
+/**
+ * Computes cue `font-size` from the rendered 16:9 picture height inside `(width, height)`,
+ * preventing tall portrait phones from blowing up `vh`-sized captions while keeping 16:9 unchanged.
+ */
+export function renderedSubtitleFontSize(
+	size: SubtitleSize,
+	width: number,
+	height: number,
+): string {
+	if (!(width > 0 && height > 0)) {
+		return SUBTITLE_FALLBACK_CSS[size];
+	}
+	const pictureHeight = Math.min(height, (width * 9) / 16);
+	const px = Math.max(
+		SUBTITLE_MIN_PX[size],
+		Math.round(pictureHeight * SUBTITLE_HEIGHT_RATIO[size]),
+	);
+	return `${px}px`;
+}

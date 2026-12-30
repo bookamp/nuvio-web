@@ -1,9 +1,27 @@
 import { type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import type { Readable } from "node:stream";
+import type { HostFfmpegSettings } from "#lib/admin/admin-data.js";
 import { safeRequestHeaders } from "#lib/core/request-headers.js";
 import { audioTrackLabel, transmuxMime } from "#lib/player/transmux.js";
+import { pumpHostTranscodeStream } from "./host-ffmpeg.ts";
 import { pinnedFetch, safeFetch } from "./safe-fetch.ts";
+import { cleanupHlsSession } from "./transcode-hls.ts";
+import {
+	type AddonSubtitleEntry,
+	extractProbeSubtitles,
+	type FfprobeResult,
+	type FfprobeStream,
+	type TranscodeSubtitleTrack,
+} from "./transcode-hls-subtitles.ts";
+import { formatFfmpegHeaders, runFfprobe } from "./transcode-probe.ts";
+
+export type {
+	AddonSubtitleEntry,
+	FfprobeResult,
+	FfprobeStream,
+	TranscodeSubtitleTrack,
+};
 
 let cachedFfmpegAvailable: boolean | null = null;
 
@@ -47,34 +65,10 @@ export function resolveServerTranscodeEnabled(
 	return true;
 }
 
-const PROBE_TIMEOUT_MS = 15_000;
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_SESSIONS = 32;
 const COPYABLE_H264_PIX_FMTS = new Set(["yuv420p", "yuvj420p"]);
-
-export interface FfprobeStream {
-	index: number;
-	codec_type?: string;
-	codec_name?: string;
-	profile?: string;
-	level?: number;
-	pix_fmt?: string;
-	channels?: number;
-	disposition?: {
-		attached_pic?: number;
-		default?: number;
-		original?: number;
-	};
-	tags?: Record<string, string>;
-}
-
-export interface FfprobeResult {
-	format?: {
-		duration?: string;
-		format_name?: string;
-	};
-	streams?: FfprobeStream[];
-}
+const COPYABLE_HEVC_PIX_FMTS = new Set(["yuv420p", "yuvj420p", "yuv420p10le"]);
 
 export interface TranscodeAudioTrack {
 	id: number;
@@ -94,6 +88,7 @@ export interface TranscodeProbeInfo {
 	videoCodec: string;
 	mime: string;
 	audioTracks: TranscodeAudioTrack[];
+	subtitleTracks?: TranscodeSubtitleTrack[];
 }
 
 export interface TranscodeSessionEntry {
@@ -105,6 +100,10 @@ export interface TranscodeSessionEntry {
 	createdAt: number;
 	lastUsedAt: number;
 	activeProcesses: Set<ChildProcessByStdio<null, Readable, Readable>>;
+	addonSubtitles?: Map<string, AddonSubtitleEntry>;
+	hostFfmpeg?: HostFfmpegSettings | null;
+	initialStartAt?: number;
+	hlsMode?: "fmp4" | "ts";
 }
 
 /** Build an `avc1.PPCCLL` codec string from ffprobe H.264 profile & level. */
@@ -129,18 +128,23 @@ export function avcCodecString(
 	return `avc1.${prefix}${levelHex}`;
 }
 
-/** Format sanitized HTTP headers for FFmpeg's `-headers` option. */
-export function formatFfmpegHeaders(
-	headers: Record<string, string> | undefined,
-): string | null {
-	if (!headers) {
-		return null;
-	}
-	const lines = Object.entries(headers).map(
-		([name, value]) => `${name}: ${value}\r\n`,
-	);
-	return lines.length > 0 ? lines.join("") : null;
+/** Build an `hvc1.<profile>.<compat>.L<level>.B0` codec string from ffprobe HEVC profile & level. */
+export function hevcCodecString(
+	profile: string | undefined,
+	level: number | undefined,
+): string {
+	const normalized = (profile ?? "").toLowerCase();
+	const isMain10 =
+		normalized.includes("main 10") || normalized.includes("main10");
+	const profileIdc = isMain10 ? "2.4" : "1.6";
+	const levelNum =
+		typeof level === "number" && Number.isFinite(level) && level > 0
+			? Math.round(level)
+			: 120;
+	return `hvc1.${profileIdc}.L${levelNum}.B0`;
 }
+
+export { formatFfmpegHeaders };
 
 /** Derive video copy/transcode plan, MSE MIME type, and audio tracks from ffprobe JSON. */
 export function buildProbeInfo(
@@ -160,14 +164,21 @@ export function buildProbeInfo(
 		return null;
 	}
 
-	const canCopyVideo =
+	const canCopyH264 =
 		!options.forceVideoTranscode &&
 		video.codec_name === "h264" &&
 		(!video.pix_fmt || COPYABLE_H264_PIX_FMTS.has(video.pix_fmt));
+	const canCopyHevc =
+		!options.forceVideoTranscode &&
+		video.codec_name === "hevc" &&
+		(!video.pix_fmt || COPYABLE_HEVC_PIX_FMTS.has(video.pix_fmt));
+	const canCopyVideo = canCopyH264 || canCopyHevc;
 
-	const videoCodec = canCopyVideo
+	const videoCodec = canCopyH264
 		? avcCodecString(video.profile, video.level)
-		: "avc1.640029";
+		: canCopyHevc
+			? hevcCodecString(video.profile, video.level)
+			: "avc1.640029";
 
 	const audioStreams = streams.filter(
 		(stream) => stream.codec_type === "audio",
@@ -199,6 +210,8 @@ export function buildProbeInfo(
 		},
 	);
 
+	const subtitleTracks = extractProbeSubtitles(streams);
+
 	const mime =
 		audioTracks.length > 0
 			? transmuxMime(videoCodec, "mp4a.40.2")
@@ -215,6 +228,7 @@ export function buildProbeInfo(
 		videoCodec,
 		mime,
 		audioTracks,
+		subtitleTracks,
 	};
 }
 
@@ -253,8 +267,13 @@ export function buildFfmpegArgs(input: {
 
 	if (input.info.canCopyVideo) {
 		args.push("-c:v", "copy");
+		if (input.info.videoCodec.startsWith("hvc1.")) {
+			args.push("-tag:v", "hvc1");
+		}
 	} else {
 		args.push(
+			"-vf",
+			"scale=min(1920\\,iw):-2",
 			"-c:v",
 			"libx264",
 			"-preset",
@@ -271,6 +290,8 @@ export function buildFfmpegArgs(input: {
 			"48",
 			"-sc_threshold",
 			"0",
+			"-threads",
+			"4",
 		);
 	}
 
@@ -294,85 +315,6 @@ export function buildFfmpegArgs(input: {
 		"pipe:1",
 	);
 	return args;
-}
-
-function runFfprobe(
-	url: string,
-	headers: Record<string, string> | undefined,
-	signal?: AbortSignal,
-): Promise<FfprobeResult> {
-	return new Promise((resolve, reject) => {
-		const args = [
-			"-v",
-			"quiet",
-			"-print_format",
-			"json",
-			"-show_format",
-			"-show_streams",
-		];
-		const headerString = formatFfmpegHeaders(headers);
-		if (headerString) {
-			args.push("-headers", headerString);
-		}
-		args.push(url);
-
-		const child = spawn("ffprobe", args, {
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		const stdout: Buffer[] = [];
-		const stderr: Buffer[] = [];
-		let settled = false;
-
-		const finish = (fn: () => void) => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			clearTimeout(timeout);
-			signal?.removeEventListener("abort", onAbort);
-			fn();
-		};
-
-		const killChild = () => {
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// already exited
-			}
-		};
-
-		const onAbort = () => {
-			killChild();
-			finish(() => reject(new Error("ffprobe aborted")));
-		};
-		signal?.addEventListener("abort", onAbort, { once: true });
-
-		const timeout = setTimeout(() => {
-			killChild();
-			finish(() => reject(new Error("ffprobe timed out")));
-		}, PROBE_TIMEOUT_MS);
-
-		child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-		child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-		child.on("error", (err) => finish(() => reject(err)));
-		child.on("close", (code) => {
-			if (code !== 0) {
-				const msg = Buffer.concat(stderr).toString("utf8").trim();
-				finish(() =>
-					reject(new Error(msg || `ffprobe exited with code ${code}`)),
-				);
-				return;
-			}
-			try {
-				const parsed = JSON.parse(
-					Buffer.concat(stdout).toString("utf8"),
-				) as FfprobeResult;
-				finish(() => resolve(parsed));
-			} catch (err) {
-				finish(() => reject(err));
-			}
-		});
-	});
 }
 
 class TranscodeStore {
@@ -402,6 +344,8 @@ class TranscodeStore {
 		forceVideoTranscode?: boolean;
 		forceAudioTranscode?: boolean;
 		trackFallback?: (number: number) => string;
+		hostFfmpeg?: HostFfmpegSettings | null;
+		initialStartAt?: number;
 		signal?: AbortSignal;
 	}): Promise<TranscodeSessionEntry> {
 		this.prune();
@@ -443,6 +387,9 @@ class TranscodeStore {
 			createdAt: now,
 			lastUsedAt: now,
 			activeProcesses: new Set(),
+			addonSubtitles: new Map(),
+			hostFfmpeg: input.hostFfmpeg ?? null,
+			initialStartAt: input.initialStartAt ?? 0,
 		};
 		this.#sessions.set(id, entry);
 		return entry;
@@ -473,12 +420,59 @@ class TranscodeStore {
 			}
 		}
 		entry.activeProcesses.clear();
+		cleanupHlsSession(id);
 		this.#sessions.delete(id);
 		return true;
 	}
 }
 
 export const transcodeStore = new TranscodeStore();
+
+function killProcesses(
+	processes: Iterable<ChildProcessByStdio<null, Readable, Readable>>,
+): void {
+	for (const proc of processes) {
+		try {
+			proc.kill("SIGKILL");
+		} catch {
+			// already exited
+		}
+	}
+}
+
+function failStreamController(
+	controller: ReadableStreamDefaultController<Uint8Array>,
+	err: Error,
+	cleanup: () => void,
+	onError?: (message: string) => void,
+): void {
+	onError?.(err.message);
+	cleanup();
+	try {
+		controller.error(err);
+	} catch {
+		// already closed
+	}
+}
+
+function closeStreamController(
+	controller: ReadableStreamDefaultController<Uint8Array>,
+): void {
+	try {
+		controller.close();
+	} catch {
+		// already closed
+	}
+}
+
+function exitFailureMessage(
+	stderr: Buffer[],
+	code: number | null,
+	signal: NodeJS.Signals | null,
+): string {
+	const detail = Buffer.concat(stderr).toString("utf8").trim();
+	return detail || `ffmpeg exited with ${signal ?? `code ${code}`}`;
+}
 
 /** Spawn FFmpeg and expose its fragmented MP4 stdout as a backpressure-aware Web ReadableStream. */
 export function openTranscodeStream(
@@ -497,10 +491,8 @@ export function openTranscodeStream(
 		audioIndex: options.audioIndex,
 		start: Math.max(0, options.start),
 	});
-
 	let child: ChildProcessByStdio<null, Readable, Readable> | null = null;
 	let cleaned = false;
-
 	const cleanup = () => {
 		if (cleaned) {
 			return;
@@ -509,97 +501,124 @@ export function openTranscodeStream(
 		options.signal?.removeEventListener("abort", cleanup);
 		if (child) {
 			session.activeProcesses.delete(child);
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// already exited
-			}
+			killProcesses([child]);
 		}
 	};
 
 	return new ReadableStream<Uint8Array>({
 		start(controller) {
-			// Replace any lingering ffmpeg process from an earlier seek on this session.
-			for (const previous of session.activeProcesses) {
-				try {
-					previous.kill("SIGKILL");
-				} catch {
-					// already exited
-				}
-			}
+			killProcesses(session.activeProcesses);
 			session.activeProcesses.clear();
-
-			child = spawn("ffmpeg", args, {
-				stdio: ["ignore", "pipe", "pipe"],
-			});
-			session.activeProcesses.add(child);
-			options.signal?.addEventListener("abort", cleanup, { once: true });
-
-			const stderr: Buffer[] = [];
-			child.stderr.on("data", (chunk: Buffer) => {
-				if (stderr.length < 16) {
-					stderr.push(chunk);
-				}
-			});
-
-			child.stdout.on("data", (chunk: Buffer) => {
+			const runLocal = () => {
 				if (cleaned) {
 					return;
 				}
-				try {
-					controller.enqueue(new Uint8Array(chunk));
-					if (controller.desiredSize !== null && controller.desiredSize <= 0) {
-						child?.stdout.pause();
+				child = attachLocalFfmpegStream({
+					session,
+					args,
+					controller,
+					cleanup: () => {
+						cleaned = true;
+						cleanup();
+					},
+					onError: options.onError,
+				});
+				options.signal?.addEventListener("abort", cleanup, { once: true });
+			};
+			if (session.hostFfmpeg?.enabled && !session.info.canCopyVideo) {
+				void pumpHostTranscodeStream({
+					settings: session.hostFfmpeg,
+					canCopyVideo: session.info.canCopyVideo,
+					args,
+					signal: options.signal,
+					controller,
+					isCleaned: () => cleaned,
+				}).then((handled) => {
+					if (!handled) {
+						runLocal();
 					}
-				} catch {
-					cleanup();
-				}
-			});
-
-			child.stdout.on("end", () => {
-				if (!cleaned) {
-					cleaned = true;
-					options.signal?.removeEventListener("abort", cleanup);
-					if (child) {
-						session.activeProcesses.delete(child);
-					}
-					try {
-						controller.close();
-					} catch {
-						// already closed
-					}
-				}
-			});
-
-			child.on("error", (err) => {
-				if (!cleaned) {
-					options.onError?.(err.message);
-					cleanup();
-					try {
-						controller.error(err);
-					} catch {
-						// already closed
-					}
-				}
-			});
-
-			child.on("close", (code) => {
-				if (child) {
-					session.activeProcesses.delete(child);
-				}
-				if (code !== 0 && code !== null && !cleaned) {
-					const message = Buffer.concat(stderr).toString("utf8").trim();
-					if (message) {
-						options.onError?.(message);
-					}
-				}
-			});
+				});
+				return;
+			}
+			runLocal();
 		},
 		pull() {
 			child?.stdout.resume();
 		},
-		cancel() {
-			cleanup();
-		},
+		cancel: cleanup,
 	});
+}
+
+function attachLocalFfmpegStream(input: {
+	session: TranscodeSessionEntry;
+	args: string[];
+	controller: ReadableStreamDefaultController<Uint8Array>;
+	cleanup: () => void;
+	onError?: (message: string) => void;
+}): ChildProcessByStdio<null, Readable, Readable> {
+	const child = spawn("ffmpeg", input.args, {
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	input.session.activeProcesses.add(child);
+	const stderr: Buffer[] = [];
+	let stdoutEnded = false;
+	let exitStatus: {
+		code: number | null;
+		signal: NodeJS.Signals | null;
+	} | null = null;
+	const finish = () => {
+		if (!exitStatus) {
+			return;
+		}
+		if (exitStatus.code !== 0 || exitStatus.signal !== null) {
+			const msg = exitFailureMessage(
+				stderr,
+				exitStatus.code,
+				exitStatus.signal,
+			);
+			failStreamController(
+				input.controller,
+				new Error(msg),
+				input.cleanup,
+				input.onError,
+			);
+			return;
+		}
+		if (!stdoutEnded) {
+			return;
+		}
+		input.cleanup();
+		closeStreamController(input.controller);
+	};
+	child.stderr.on("data", (chunk: Buffer) => {
+		if (stderr.length < 16) {
+			stderr.push(chunk);
+		}
+	});
+	child.stdout.on("data", (chunk: Buffer) => {
+		try {
+			input.controller.enqueue(new Uint8Array(chunk));
+			if (
+				input.controller.desiredSize !== null &&
+				input.controller.desiredSize <= 0
+			) {
+				child.stdout.pause();
+			}
+		} catch {
+			input.cleanup();
+		}
+	});
+	child.stdout.on("end", () => {
+		stdoutEnded = true;
+		finish();
+	});
+	child.on("error", (err) => {
+		failStreamController(input.controller, err, input.cleanup, input.onError);
+	});
+	child.on("close", (code, signal) => {
+		input.session.activeProcesses.delete(child);
+		exitStatus = { code, signal };
+		finish();
+	});
+	return child;
 }

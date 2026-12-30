@@ -103,4 +103,148 @@ describe("openFixSession server transcode opt-in gate", () => {
 			},
 		);
 	});
+
+	it("falls back to server transcode on probe when container is unsupported even without audio/video codec flags", async () => {
+		const serverSession = {
+			audioTracks: [],
+			activeAudioTrack: 0,
+			selectAudioTrack: vi.fn(),
+			attach: vi.fn(() => () => {}),
+			dispose: vi.fn(),
+		};
+		const prepareInBrowser = vi.fn(async () => null);
+		const prepareOnServer = vi.fn(async () => serverSession as never);
+
+		const skipped = await openFixSession(
+			"https://example.test/movie.mp4",
+			"probe",
+			PREF,
+			{
+				audioRisky: false,
+				serverTranscodeEnabled: true,
+				videoBlocked: false,
+				containerBlocked: false,
+				prepareInBrowser,
+				prepareOnServer,
+			},
+		);
+		expect(skipped).toBeNull();
+		expect(prepareOnServer).not.toHaveBeenCalled();
+
+		const rescued = await openFixSession(
+			"https://example.test/movie.mkv",
+			"probe",
+			PREF,
+			{
+				audioRisky: false,
+				serverTranscodeEnabled: true,
+				videoBlocked: false,
+				containerBlocked: true,
+				prepareInBrowser,
+				prepareOnServer,
+			},
+		);
+		expect(rescued).toBe(serverSession);
+		expect(prepareOnServer).toHaveBeenCalledWith(
+			"https://example.test/movie.mkv",
+			PREF,
+			{
+				headers: undefined,
+				forceVideoTranscode: false,
+				forceAudioTranscode: false,
+			},
+		);
+	});
+
+	it("skips in-browser transmuxing on iOS WebKit when server transcoding is enabled", async () => {
+		const serverSession = {
+			audioTracks: [],
+			activeAudioTrack: 0,
+			selectAudioTrack: vi.fn(),
+			attach: vi.fn(() => () => {}),
+			dispose: vi.fn(),
+		};
+		const prepareInBrowser = vi.fn();
+		const prepareOnServer = vi.fn(async () => serverSession as never);
+
+		const result = await openFixSession(
+			"https://example.test/4k-hevc.mkv",
+			"probe",
+			PREF,
+			{
+				audioRisky: true,
+				serverTranscodeEnabled: true,
+				videoBlocked: false,
+				containerBlocked: true,
+				skipBrowserTransmux: true,
+				prepareInBrowser,
+				prepareOnServer,
+			},
+		);
+
+		expect(result).toBe(serverSession);
+		expect(prepareInBrowser).not.toHaveBeenCalled();
+		expect(prepareOnServer).toHaveBeenCalledOnce();
+	});
+
+	it("still allows in-browser transmuxing on iOS WebKit when server transcoding is disabled", async () => {
+		const browserSession = {
+			audioTracks: [],
+			activeAudioTrack: 0,
+			selectAudioTrack: vi.fn(),
+			attach: vi.fn(() => () => {}),
+			dispose: vi.fn(),
+		};
+		const prepareInBrowser = vi.fn(async () => browserSession as never);
+		const prepareOnServer = vi.fn();
+
+		const result = await openFixSession(
+			"https://example.test/4k-hevc.mkv",
+			"container",
+			PREF,
+			{
+				audioRisky: true,
+				serverTranscodeEnabled: false,
+				videoBlocked: false,
+				containerBlocked: true,
+				skipBrowserTransmux: true,
+				prepareInBrowser,
+				prepareOnServer,
+			},
+		);
+
+		expect(result).toBe(browserSession);
+		expect(prepareInBrowser).toHaveBeenCalledOnce();
+		expect(prepareOnServer).not.toHaveBeenCalled();
+	});
+
+	it("forwards startAt into server transcode preparation when specified", async () => {
+		const serverSession = {
+			audioTracks: [],
+			activeAudioTrack: 0,
+			selectAudioTrack: vi.fn(),
+			attach: vi.fn(() => () => {}),
+			dispose: vi.fn(),
+		};
+		const prepareOnServer = vi.fn(async () => serverSession as never);
+
+		await openFixSession("https://example.test/movie.mkv", "video", PREF, {
+			audioRisky: false,
+			serverTranscodeEnabled: true,
+			videoBlocked: true,
+			startAt: 420,
+			prepareOnServer,
+		});
+
+		expect(prepareOnServer).toHaveBeenCalledWith(
+			"https://example.test/movie.mkv",
+			PREF,
+			{
+				headers: undefined,
+				forceVideoTranscode: true,
+				forceAudioTranscode: false,
+				startAt: 420,
+			},
+		);
+	});
 });

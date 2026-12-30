@@ -117,6 +117,13 @@ export function createMobilePlayback(deps: {
 		if (!target || document.fullscreenElement) {
 			return true;
 		}
+		if (
+			typeof target.requestFullscreen !== "function" ||
+			document.fullscreenEnabled === false
+		) {
+			// Skip arming `retryOnTap` on iOS browsers lacking element fullscreen.
+			return true;
+		}
 		try {
 			await target.requestFullscreen({ navigationUI: "hide" });
 			return true;

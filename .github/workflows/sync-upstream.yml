@@ -1,0 +1,197 @@
+name: sync-upstream
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run merge, rebase, and tests without pushing to origin'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      issues: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Sync upstream main and tags
+        id: sync_main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_SYNC_PAT: ${{ secrets.UPSTREAM_SYNC_PAT != '' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+
+          open_or_skip_issue() {
+            local title="$1"
+            local body="$2"
+            local existing_titles
+            existing_titles="$(gh issue list -R "${{ github.repository }}" --state open --limit 200 --json title --jq '.[].title')"
+            if printf '%s\n' "$existing_titles" | grep -Fxq "$title"; then
+              echo "Open issue already exists: $title"
+              return 0
+            fi
+            gh issue create -R "${{ github.repository }}" --title "$title" --body "$body"
+          }
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          if git remote get-url upstream >/dev/null 2>&1; then
+            git remote set-url upstream https://github.com/zedensix/nuvio-web.git
+          else
+            git remote add upstream https://github.com/zedensix/nuvio-web.git
+          fi
+
+          # Clear actions/checkout's global extraheader so scoped token is not sent to upstream.
+          git -c 'http.https://github.com/.extraheader=' fetch --tags --no-recurse-submodules upstream main
+
+          upstream_sha=$(git rev-parse --short upstream/main)
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "main is already up to date with upstream/main (${upstream_sha})."
+          else
+            if ! git merge --no-edit -m "chore(sync): merge upstream zedensix/nuvio-web (${upstream_sha}) [skip ci]" upstream/main; then
+              conflicts=$(git diff --name-only --diff-filter=U || true)
+              git merge --abort || true
+              printf -v body 'Automatic merge of `zedensix/nuvio-web@%s` into `main` failed due to merge conflicts.\n\nConflicting files:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
+                "$upstream_sha" \
+                "${conflicts:-<unknown>}" \
+                "${{ github.server_url }}/${{ github.repository }}" \
+                "${{ github.run_id }}"
+              open_or_skip_issue "[sync-conflict] Upstream zedensix/nuvio-web merge conflict" "$body"
+              exit 1
+            fi
+
+            changed_workflows=$(git diff --name-only origin/main..HEAD | grep '^\.github/workflows/' || true)
+            if [ -n "$changed_workflows" ] && [ "$HAS_SYNC_PAT" != "true" ]; then
+              printf -v body 'Upstream `zedensix/nuvio-web@%s` modified GitHub Actions workflow files, which cannot be pushed without `UPSTREAM_SYNC_PAT`.\n\nModified workflow files:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
+                "$upstream_sha" \
+                "$changed_workflows" \
+                "${{ github.server_url }}/${{ github.repository }}" \
+                "${{ github.run_id }}"
+              open_or_skip_issue "[sync-action-needed] Upstream modified workflow files" "$body"
+              exit 1
+            fi
+
+            if [ "$DRY_RUN" != "true" ]; then
+              if ! push_err=$(git push origin main 2>&1); then
+                printf -v body 'Synced merge commit for `zedensix/nuvio-web@%s` failed to push to `origin/main` (verify `UPSTREAM_SYNC_PAT` has `repo` and `workflow` scopes if workflow files changed).\n\nError:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
+                  "$upstream_sha" \
+                  "$push_err" \
+                  "${{ github.server_url }}/${{ github.repository }}" \
+                  "${{ github.run_id }}"
+                open_or_skip_issue "[sync-action-needed] sync-upstream push failed" "$body"
+                exit 1
+              fi
+            else
+              echo "DRY_RUN=true: skipping git push origin main."
+            fi
+          fi
+
+          # Sync new upstream tags cleanly without overwriting existing origin tags.
+          mapfile -t missing_tags < <(
+            comm -23 \
+              <(git -c 'http.https://github.com/.extraheader=' ls-remote --tags upstream 'refs/tags/*' | awk -F'refs/tags/' '{print $2}' | grep -v '\^{}$' | sort -u) \
+              <(git ls-remote --tags origin 'refs/tags/*' | awk -F'refs/tags/' '{print $2}' | grep -v '\^{}$' | sort -u)
+          )
+          if [ "${#missing_tags[@]}" -gt 0 ]; then
+            if [ "$DRY_RUN" != "true" ]; then
+              git push origin "${missing_tags[@]/#/refs/tags/}" || true
+            else
+              echo "DRY_RUN=true: would push ${#missing_tags[@]} new upstream tag(s)."
+            fi
+          fi
+
+          echo "upstream_sha=${upstream_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Rebase local-main onto upstream/main
+        id: rebase_local
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          open_or_skip_issue() {
+            local title="$1"
+            local body="$2"
+            local existing_titles
+            existing_titles="$(gh issue list -R "${{ github.repository }}" --state open --limit 200 --json title --jq '.[].title')"
+            if printf '%s\n' "$existing_titles" | grep -Fxq "$title"; then
+              echo "Open issue already exists: $title"
+              return 0
+            fi
+            gh issue create -R "${{ github.repository }}" --title "$title" --body "$body"
+          }
+
+          if ! git fetch origin local-main:refs/remotes/origin/local-main >/dev/null 2>&1; then
+            echo "No origin/local-main branch found; skipping."
+            echo "rebased=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git merge-base --is-ancestor upstream/main origin/local-main; then
+            echo "origin/local-main already includes upstream/main (${{ steps.sync_main.outputs.upstream_sha }})."
+            echo "rebased=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git checkout -B local-main origin/local-main
+          if ! git rebase upstream/main; then
+            conflicts=$(git diff --name-only --diff-filter=U || true)
+            git rebase --abort || true
+            printf -v body 'Automatic rebase of `local-main` onto `zedensix/nuvio-web@%s` failed due to merge conflicts.\n\nConflicting files:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
+              "${{ steps.sync_main.outputs.upstream_sha }}" \
+              "${conflicts:-<unknown>}" \
+              "${{ github.server_url }}/${{ github.repository }}" \
+              "${{ github.run_id }}"
+            open_or_skip_issue "[sync-conflict] Rebase of local-main onto zedensix/nuvio-web failed" "$body"
+            exit 1
+          fi
+
+          echo "rebased=true" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.rebase_local.outputs.rebased == 'true'
+        with:
+          bun-version-file: package.json
+
+      - name: Verify rebased local-main
+        if: steps.rebase_local.outputs.rebased == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile --ignore-scripts
+          bun run sync
+          bun run test:unit --maxWorkers=2 --testTimeout=15000
+
+      - name: Push updated local-main
+        if: steps.rebase_local.outputs.rebased == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" != "true" ]; then
+            git push --force-with-lease origin local-main
+          else
+            echo "DRY_RUN=true: skipping git push --force-with-lease origin local-main."
+          fi
