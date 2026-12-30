@@ -11,7 +11,9 @@
 	import { getSettingsUpdate } from "#lib/settings/save-context.js";
 	import { theme } from "#lib/settings/theme.svelte.js";
 	import {
+		DEFAULT_CUSTOM_STREAM_FORMAT,
 		EXTERNAL_PLAYERS,
+		STREAM_FORMATS,
 		STREAM_QUALITIES,
 		SUBTITLE_COLORS,
 		type UiSettings,
@@ -19,6 +21,11 @@
 		WATCH_REGIONS,
 	} from "#lib/settings/ui-settings.js";
 	import { cn } from "#lib/utils.js";
+	import {
+		CUSTOM_STREAM_TOKENS,
+		formatCustomStreamTemplate,
+		streamMeta,
+	} from "#lib/watch/stream-format.js";
 	import { page } from "$app/state";
 
 	const update = getSettingsUpdate();
@@ -116,6 +123,64 @@
 		})[player];
 	const qualityLabel = (q: string) =>
 		q === "auto" ? m.settings_quality_auto() : q;
+	const streamFormatLabel = (format: UiSettings["streamFormat"]) =>
+		({
+			default: m.settings_stream_format_default(),
+			provider: m.settings_stream_format_provider(),
+			verbatim: m.settings_stream_format_verbatim(),
+			custom: m.settings_stream_format_custom(),
+		})[format];
+
+	let customFormatDraft = $state<string | null>(null);
+	const customFormatValue = $derived(
+		customFormatDraft ?? theme.current.customStreamFormat,
+	);
+
+	function commitCustomFormat() {
+		if (customFormatDraft === null) {
+			return;
+		}
+		const next = customFormatDraft.trim();
+		customFormatDraft = null;
+		if (next !== theme.current.customStreamFormat) {
+			void update({ customStreamFormat: next || DEFAULT_CUSTOM_STREAM_FORMAT });
+		}
+	}
+
+	function appendCustomToken(token: string) {
+		const tokenTag = `{${token}}`;
+		const current = customFormatValue;
+		const separator =
+			current.length === 0 || /[\s\n]$/.test(current) ? "" : " · ";
+		const next = `${current}${separator}${tokenTag}`;
+		customFormatDraft = null;
+		void update({ customStreamFormat: next });
+	}
+
+	const samplePreviewStream = {
+		addonName: "AIOStreams",
+		info: streamMeta({
+			index: 0,
+			url: "https://example.invalid/stream.mkv",
+			externalUrl: null,
+			notWebReady: false,
+			name: "Example Movie (2026) 2160p WEB-DL DV HDR HEVC DD+ Atmos 5.1",
+			title: null,
+			description:
+				"✅ Verified • 10bit DV HDR • 29.2 GB • DD+ Atmos 5.1 • ⚡ TB • ⚙️ MediaFusion (RSS Feed: BFTW)",
+			addonName: "AIOStreams",
+			fileSize: null,
+			infoHash: null,
+			filename: "Example.Movie.2026.2160p.WEB-DL.HEVC.mkv",
+			bingeGroup: "com.aiostreams.viren070|torbox|false|2160p",
+		}),
+	};
+	const customPreviewText = $derived(
+		formatCustomStreamTemplate(
+			customFormatValue || DEFAULT_CUSTOM_STREAM_FORMAT,
+			samplePreviewStream,
+		),
+	);
 	const regionLabel = (code: string) =>
 		code === "auto" ? m.settings_region_auto() : (regionNames.of(code) ?? code);
 	const languageLabel = (code: string) =>
@@ -212,6 +277,79 @@
         </Select.Content>
       </Select.Root>
     </SettingsRow>
+    <SettingsRow
+      label={m.settings_stream_format()}
+      labelId="stream-format-label"
+      hint={m.settings_stream_format_hint()}
+    >
+      <Select.Root
+        type="single"
+        value={theme.current.streamFormat}
+        onValueChange={(v) => update({ streamFormat: v as UiSettings["streamFormat"] })}
+      >
+        <Select.Trigger aria-labelledby="stream-format-label" class="w-full">
+          {streamFormatLabel(theme.current.streamFormat)}
+        </Select.Trigger>
+        <Select.Content>
+          {#each STREAM_FORMATS as option (option)}
+            {@const label = streamFormatLabel(option)}
+            <Select.Item value={option} {label}>{label}</Select.Item>
+          {/each}
+        </Select.Content>
+      </Select.Root>
+    </SettingsRow>
+    {#if theme.current.streamFormat === "custom"}
+      <SettingsRow
+        label={m.settings_custom_stream_format()}
+        labelId="custom-stream-format-label"
+        hint={m.settings_custom_stream_format_hint()}
+      >
+        <div class="flex flex-col gap-2">
+          <textarea
+            id="custom-stream-format"
+            aria-labelledby="custom-stream-format-label"
+            rows={2}
+            spellcheck="false"
+            placeholder={DEFAULT_CUSTOM_STREAM_FORMAT}
+            value={customFormatValue}
+            oninput={(event) => (customFormatDraft = event.currentTarget.value)}
+            onblur={commitCustomFormat}
+            class="w-full min-w-0 rounded-md border border-input bg-transparent px-2.5 py-2 font-mono text-xs shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          ></textarea>
+          <div class="flex flex-wrap items-center gap-1">
+            {#each CUSTOM_STREAM_TOKENS as token (token)}
+              <button
+                type="button"
+                onclick={() => appendCustomToken(token)}
+                class="rounded border border-foreground/15 bg-foreground/5 px-1.5 py-0.5 font-mono text-[11px] text-foreground/80 transition-colors hover:border-primary/40 hover:bg-foreground/10"
+              >
+                +{`{${token}}`}
+              </button>
+            {/each}
+            <button
+              type="button"
+              onclick={() => {
+                customFormatDraft = null;
+                void update({ customStreamFormat: DEFAULT_CUSTOM_STREAM_FORMAT });
+              }}
+              class="ml-auto rounded px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+            >
+              {m.settings_custom_stream_format_reset()}
+            </button>
+          </div>
+          {#if customPreviewText}
+            <div class="rounded-lg border border-foreground/10 bg-foreground/5 px-2.5 py-2">
+              <div class="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                {m.settings_custom_stream_format_preview()}
+              </div>
+              <p class="mt-0.5 whitespace-pre-line text-xs text-foreground/90">
+                {customPreviewText}
+              </p>
+            </div>
+          {/if}
+        </div>
+      </SettingsRow>
+    {/if}
     <SettingsRow inline label={m.settings_reuse_link()} hint={m.settings_reuse_link_hint()}>
       <Switch
         checked={theme.current.reuseLastLink}

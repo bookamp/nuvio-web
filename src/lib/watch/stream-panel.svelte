@@ -37,6 +37,7 @@
 	import { cn } from "#lib/utils.js";
 	import { goto } from "$app/navigation";
 	import { resolve } from "$app/paths";
+	import { page } from "$app/state";
 	import {
 		lastPlayed,
 		playbackHandoff,
@@ -97,6 +98,9 @@
 
 	const streamsQuery = $derived(resolveStreams({ type, id: videoId }));
 	const result = $derived(streamsQuery.current);
+	const serverTranscodeEnabled = $derived(
+		Boolean(page.data.serverTranscodeEnabled),
+	);
 
 	let refreshing = $state(false);
 	let filtersOpen = $state(false);
@@ -105,12 +109,14 @@
 	let kinds = $state<Set<StreamKind>>(new Set(["direct"]));
 	let quality = $state<string | null>(null);
 	let addonFilter = $state<string | null>(null);
+	let providerFilter = $state<string | null>(null);
 	let showSilent = $state(false);
 
 	function resetFilters() {
 		kinds = new Set(["direct"]);
 		quality = null;
 		addonFilter = null;
+		providerFilter = null;
 		showSilent = false;
 	}
 
@@ -159,6 +165,15 @@
 	const addons = $derived(
 		[...new Set(rows.map((row) => row.addonName))].sort(),
 	);
+	const streamProviders = $derived(
+		[
+			...new Set(
+				rows
+					.map((row) => row.info.provider)
+					.filter((provider): provider is string => Boolean(provider)),
+			),
+		].sort(),
+	);
 	const qualities = $derived(
 		["4K", "1440p", "1080p", "720p", "480p", "360p"].filter((q) =>
 			rows.some((row) => row.info.tags.includes(q)),
@@ -190,6 +205,7 @@
 					(kinds.size === 0 || kinds.has(row.kind)) &&
 					(!quality || row.info.tags.includes(quality)) &&
 					(!addonFilter || row.addonName === addonFilter) &&
+					(!providerFilter || row.info.provider === providerFilter) &&
 					(showSilent || row.info.audio !== "risky"),
 			)
 			.map((row, order) => ({ row, order }))
@@ -205,6 +221,7 @@
 		Number(!(kinds.size === 1 && kinds.has("direct"))) +
 			Number(quality !== null) +
 			Number(addonFilter !== null) +
+			Number(providerFilter !== null) +
 			Number(showSilent),
 	);
 
@@ -357,6 +374,22 @@
         ]}
         value={quality ?? ""}
         onSelect={(value) => (quality = value || null)}
+      />
+    {/if}
+
+    {#if streamProviders.length > 1}
+      <ChoiceList
+        title={m.watch_filter_provider()}
+        options={[
+          { value: "", label: m.watch_filter_all(), icon: LayoutGridIcon },
+          ...streamProviders.map((provider) => ({
+            value: provider,
+            label: provider,
+            icon: ZapIcon,
+          })),
+        ]}
+        value={providerFilter ?? ""}
+        onSelect={(value) => (providerFilter = value || null)}
       />
     {/if}
 
@@ -538,6 +571,9 @@
           <div class="flex items-stretch gap-1.5">
             <StreamRow
               {row}
+              {serverTranscodeEnabled}
+              format={theme.current.streamFormat}
+              customFormat={theme.current.customStreamFormat}
               current={current?.index === row.index
                 ? current.playing
                   ? "playing"
