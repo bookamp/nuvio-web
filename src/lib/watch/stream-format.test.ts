@@ -404,3 +404,51 @@ describe("matchStream", () => {
 		expect(matchStream([stream({})], null)).toBeNull();
 	});
 });
+
+describe("AIOStreams provider, scraper, health, and verbatim extraction", () => {
+	it("extracts Usenet provider, health status, and collapses duplicate scraper label", () => {
+		const meta = streamMeta(
+			stream({
+				addonName: "AIOStreams",
+				name: "Movie (2026) (English)",
+				description:
+					"✅ Verified • 10bit SDR • 32.1 GB • 29.4 Mbps • DD+ Atmos 5.1 • ⚡ AIO • ⚙️ Nzbgeek (NZBgeek)",
+				bingeGroup: "com.aiostreams.viren070|aiostreams|false|2160p|HEVC",
+			}),
+		);
+		expect(meta.provider).toBe("Usenet");
+		expect(meta.scraper).toBe("Nzbgeek");
+		expect(meta.health).toBe("verified");
+		expect(meta.rawDescription).toContain("⚡ AIO • ⚙️ Nzbgeek (NZBgeek)");
+	});
+
+	it("extracts TorBox provider and distinct upstream scraper from label, bingeGroup, or URL", () => {
+		const fromDesc = streamMeta(
+			stream({
+				addonName: "AIOStreams",
+				description:
+					"SDR • 32.5 GB • 30.3 Mbps • ⚡ TB • ⚙️ MediaFusion (RSS Feed: BFTW)",
+			}),
+		);
+		expect(fromDesc.provider).toBe("TorBox");
+		expect(fromDesc.scraper).toBe("MediaFusion (RSS Feed: BFTW)");
+		expect(fromDesc.health).toBeNull();
+
+		const fromBinge = streamMeta(
+			stream({
+				addonName: "AIOStreams",
+				description: "SDR • 32.1 GB",
+				bingeGroup: "com.aiostreams.viren070|torbox|false|2160p",
+			}),
+		);
+		expect(fromBinge.provider).toBe("TorBox");
+
+		const fromUrl = streamMeta(
+			stream({
+				addonName: "Torrentio",
+				url: "https://torrentio.strem.fun/resolve/torbox/key/hash/0/movie.mkv",
+			}),
+		);
+		expect(fromUrl.provider).toBe("TorBox");
+	});
+});

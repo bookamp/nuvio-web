@@ -36,6 +36,10 @@ export const STREAM_QUALITIES = [
 ] as const;
 export type StreamQuality = (typeof STREAM_QUALITIES)[number];
 
+/** How sources are rendered in the Sources drawer (`default` = parsed chips). */
+export const STREAM_FORMATS = ["default", "provider", "verbatim"] as const;
+export type StreamFormat = (typeof STREAM_FORMATS)[number];
+
 /** App a picked source is handed to; `browser` = the built-in player. */
 export const EXTERNAL_PLAYERS = [
 	"browser",
@@ -94,6 +98,8 @@ export const uiSettingsSchema = v.object({
 	touchGestures: v.fallback(v.boolean(), true),
 	/** Resolution the player auto-picks from a source list; "auto" = addon order. */
 	preferredQuality: v.fallback(v.picklist(STREAM_QUALITIES), "auto"),
+	/** How stream cards render addon labels: `default` chips, `provider` badges, or `verbatim` description. */
+	streamFormat: v.fallback(v.picklist(STREAM_FORMATS), "default"),
 	externalPlayer: v.fallback(v.picklist(EXTERNAL_PLAYERS), "browser"),
 	subtitleSize: v.fallback(v.picklist(SUBTITLE_SIZES), "medium"),
 	/** CSS colour for subtitle text. */
@@ -141,6 +147,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 	autoSkipSegments: false,
 	touchGestures: true,
 	preferredQuality: "auto",
+	streamFormat: "default",
 	externalPlayer: "browser",
 	subtitleSize: "medium",
 	subtitleColor: "#ffffff",

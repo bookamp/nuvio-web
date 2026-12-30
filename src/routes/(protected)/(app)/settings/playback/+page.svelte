@@ -12,6 +12,7 @@
 	import { theme } from "#lib/settings/theme.svelte.js";
 	import {
 		EXTERNAL_PLAYERS,
+		STREAM_FORMATS,
 		STREAM_QUALITIES,
 		SUBTITLE_COLORS,
 		type UiSettings,
@@ -116,6 +117,12 @@
 		})[player];
 	const qualityLabel = (q: string) =>
 		q === "auto" ? m.settings_quality_auto() : q;
+	const streamFormatLabel = (format: UiSettings["streamFormat"]) =>
+		({
+			default: m.settings_stream_format_default(),
+			provider: m.settings_stream_format_provider(),
+			verbatim: m.settings_stream_format_verbatim(),
+		})[format];
 	const regionLabel = (code: string) =>
 		code === "auto" ? m.settings_region_auto() : (regionNames.of(code) ?? code);
 	const languageLabel = (code: string) =>
@@ -208,6 +215,27 @@
             <Select.Item value={option} label={qualityLabel(option)}>
               {qualityLabel(option)}
             </Select.Item>
+          {/each}
+        </Select.Content>
+      </Select.Root>
+    </SettingsRow>
+    <SettingsRow
+      label={m.settings_stream_format()}
+      labelId="stream-format-label"
+      hint={m.settings_stream_format_hint()}
+    >
+      <Select.Root
+        type="single"
+        value={theme.current.streamFormat}
+        onValueChange={(v) => update({ streamFormat: v as UiSettings["streamFormat"] })}
+      >
+        <Select.Trigger aria-labelledby="stream-format-label" class="w-full">
+          {streamFormatLabel(theme.current.streamFormat)}
+        </Select.Trigger>
+        <Select.Content>
+          {#each STREAM_FORMATS as option (option)}
+            {@const label = streamFormatLabel(option)}
+            <Select.Item value={option} {label}>{label}</Select.Item>
           {/each}
         </Select.Content>
       </Select.Root>

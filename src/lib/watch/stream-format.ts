@@ -124,6 +124,7 @@ const RISKY_VIDEO_TOKENS: Array<[RegExp, string]> = [
 export type AudioSupport = "ok" | "risky";
 /** Same shape as {@link AudioSupport} : a label-derived "will this decode here" guess. */
 export type MediaSupport = AudioSupport;
+export type StreamHealth = "verified" | "unchecked" | "damaged";
 
 /** Everything from the addon's stream label + `behaviorHints`, structured. */
 export interface StreamMeta {
@@ -146,6 +147,14 @@ export interface StreamMeta {
 	audio: AudioSupport;
 	/** Label-derived guess at whether the video codec decodes in this browser. */
 	video: MediaSupport;
+	/** Upstream debrid/usenet provider when present (e.g. `TorBox`, `Usenet`). */
+	provider: string | null;
+	/** Upstream scraper/indexer extracted from `⚙️ ...` markers. */
+	scraper: string | null;
+	/** Usenet health badge if present in AIOStreams output. */
+	health: StreamHealth | null;
+	/** Raw addon description/title line for `verbatim` format mode. */
+	rawDescription: string | null;
 	/** Short quality/feature chips, kept for back-compat with older callers. */
 	tags: string[];
 }
@@ -247,6 +256,90 @@ function parseSeeders(flat: string): number | null {
 	return match ? Number(match[1].replace(/,/g, "")) : null;
 }
 
+const PROVIDER_LABEL_TOKENS: Array<[RegExp, string]> = [
+	[/⚡\s*TB\b|\btorbox\b/i, "TorBox"],
+	[/⚡\s*RD\b|\breal-?debrid\b/i, "Real-Debrid"],
+	[/⚡\s*AD\b|\ball-?debrid\b/i, "AllDebrid"],
+	[/⚡\s*PM\b|\bpremiumize\b/i, "Premiumize"],
+	[/⚡\s*DL\b|\bdebrid-?link\b/i, "Debrid-Link"],
+	[/⚡\s*ED\b|\beasydebrid\b/i, "EasyDebrid"],
+	[/⚡\s*OC\b|\boffcloud\b/i, "Offcloud"],
+	[/⚡\s*EN\b|\beasynews\b/i, "Easynews"],
+	[/⚡\s*AIO\b|✅\s*Verified|❓\s*Unchecked|⚠️\s*Damaged/i, "Usenet"],
+];
+
+const BINGE_SERVICE_LABELS: Record<string, string> = {
+	torbox: "TorBox",
+	realdebrid: "Real-Debrid",
+	alldebrid: "AllDebrid",
+	premiumize: "Premiumize",
+	debridlink: "Debrid-Link",
+	easydebrid: "EasyDebrid",
+	offcloud: "Offcloud",
+	easynews: "Easynews",
+	nntp: "Usenet",
+	nzbdav: "Usenet",
+	altmount: "Usenet",
+};
+
+function parseHealth(raw: string): StreamHealth | null {
+	if (/✅\s*Verified/i.test(raw)) {
+		return "verified";
+	}
+	if (/⚠️\s*Damaged/i.test(raw)) {
+		return "damaged";
+	}
+	if (/❓\s*Unchecked/i.test(raw)) {
+		return "unchecked";
+	}
+	return null;
+}
+
+function parseProviderFromBinge(bingeGroup: string | null): string | null {
+	if (!bingeGroup) {
+		return null;
+	}
+	const parts = bingeGroup.toLowerCase().split("|");
+	for (const part of parts) {
+		if (BINGE_SERVICE_LABELS[part]) {
+			return BINGE_SERVICE_LABELS[part];
+		}
+	}
+	if (parts.includes("aiostreams")) {
+		return "Usenet";
+	}
+	return null;
+}
+
+function parseProviderFromUrl(url: string | null): string | null {
+	if (!url) {
+		return null;
+	}
+	const match = /\/(?:playback|resolve)\/([a-z0-9_-]+)\//i.exec(url);
+	return match ? (BINGE_SERVICE_LABELS[match[1].toLowerCase()] ?? null) : null;
+}
+
+function parseProvider(stream: ResolvedStream, raw: string): string | null {
+	return (
+		firstMatch(raw, PROVIDER_LABEL_TOKENS) ??
+		parseProviderFromBinge(stream.bingeGroup) ??
+		parseProviderFromUrl(stream.url)
+	);
+}
+
+function parseScraper(raw: string): string | null {
+	const match = /⚙️\s*([^\n\r•|]+)/.exec(raw);
+	const text = match?.[1]?.trim();
+	if (!text) {
+		return null;
+	}
+	const dup = /^(.+?)\s*\(([^()]+)\)$/.exec(text);
+	if (dup && dup[1].trim().toLowerCase() === dup[2].trim().toLowerCase()) {
+		return dup[1].trim();
+	}
+	return text;
+}
+
 /**
  * A clean release name: the file name (minus extension, dots → spaces) when the
  * addon gives one, else the first line of the label, else the addon name.
@@ -306,6 +399,9 @@ export function streamMeta(stream: ResolvedStream): StreamMeta {
 		}
 	}
 
+	const rawDescription =
+		(stream.description ?? stream.title ?? "").trim() || null;
+
 	return {
 		title: releaseTitle(stream, raw),
 		filename: stream.filename,
@@ -320,6 +416,10 @@ export function streamMeta(stream: ResolvedStream): StreamMeta {
 		languages,
 		audio: audioSupport(stream),
 		video: videoSupport(stream),
+		provider: parseProvider(stream, raw),
+		scraper: parseScraper(raw),
+		health: parseHealth(raw),
+		rawDescription,
 		tags,
 	};
 }

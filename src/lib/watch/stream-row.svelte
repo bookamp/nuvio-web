@@ -5,9 +5,13 @@
 	import HistoryIcon from "@lucide/svelte/icons/history";
 	import PlayIcon from "@lucide/svelte/icons/play";
 	import PuzzleIcon from "@lucide/svelte/icons/puzzle";
+	import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
 	import UsersIcon from "@lucide/svelte/icons/users";
 	import VolumeXIcon from "@lucide/svelte/icons/volume-x";
+	import ZapIcon from "@lucide/svelte/icons/zap";
 	import { m } from "#lib/i18n/index.js";
+	import { theme } from "#lib/settings/theme.svelte.js";
+	import type { StreamFormat } from "#lib/settings/ui-settings.js";
 	import {
 		isPlayable,
 		type ResolvedStream,
@@ -20,17 +24,42 @@
 		row,
 		current = null,
 		disabled,
+		serverTranscodeEnabled = false,
+		format = theme.current.streamFormat,
 		onclick,
 	}: {
 		row: ResolvedStream & { info: StreamMeta; kind: StreamKind };
 		/** This is the source the player is on, or the one this video last played from. */
 		current?: "playing" | "last" | null;
 		disabled: boolean;
+		serverTranscodeEnabled?: boolean;
+		format?: StreamFormat;
 		onclick: () => void;
 	} = $props();
 
 	const info = $derived(row.info);
 	const playable = $derived(isPlayable(row));
+	const needsTranscode = $derived(
+		playable && (info.audio === "risky" || info.video === "risky"),
+	);
+
+	function healthBadgeClass(health: StreamMeta["health"]): string {
+		if (health === "verified") {
+			return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+		}
+		if (health === "damaged") {
+			return "bg-destructive/15 text-destructive";
+		}
+		return "bg-foreground/10 text-foreground/75";
+	}
+
+	function healthLabel(health: NonNullable<StreamMeta["health"]>): string {
+		return {
+			verified: m.watch_row_health_verified(),
+			unchecked: m.watch_row_health_unchecked(),
+			damaged: m.watch_row_health_damaged(),
+		}[health];
+	}
 
 	// Resolution reads at a glance by colour, highest first.
 	function qualityClass(quality: string): string {
@@ -86,68 +115,106 @@
         ><PuzzleIcon class="size-2.5" />{row.addonName}</span
       >
 
-      {#if info.quality}
-        <span
-          class={`rounded-md px-1.5 py-px font-semibold ${qualityClass(info.quality)}`}
-        >
-          {info.quality}
-        </span>
-      {/if}
-      {#if info.source}<span class="rounded bg-foreground/5 px-1 py-px"
-          >{info.source}</span
-        >{/if}
-      {#if info.videoCodec}<span
-          class="rounded bg-foreground/5 px-1 py-px"
-          >{info.videoCodec}</span
-        >{/if}
-      {#if info.hdr}<span
-          class="rounded-md bg-fuchsia-500/15 px-1.5 py-px font-semibold text-fuchsia-700 dark:text-fuchsia-300"
-          >{info.hdr}</span
-        >{/if}
-      {#if info.tenBit}<span class="rounded bg-foreground/5 px-1 py-px"
-          >10-bit</span
-        >{/if}
-      {#if info.audioCodec}<span
-          class="rounded bg-foreground/5 px-1 py-px"
-          >{info.audioCodec}</span
-        >{/if}
-      {#each info.languages as lang (lang)}
-        <span class="rounded bg-foreground/5 px-1 py-px">{lang}</span>
-      {/each}
-
-      {#if info.size}<span class="text-foreground/60">{info.size}</span
-        >{/if}
-      {#if row.kind === "p2p" && info.seeders != null}
-        <span
-          class="flex items-center gap-0.5 font-medium text-emerald-700 dark:text-emerald-400"
-        >
-          <UsersIcon class="size-2.5" />{info.seeders}
-        </span>
-      {/if}
-      {#if row.kind === "p2p"}
-        <span class="rounded bg-foreground/5 px-1 py-px">P2P</span>
+      {#if format === "provider"}
+        {#if info.provider}
+          <span
+            class="flex items-center gap-0.5 rounded-md bg-sky-500/15 px-1.5 py-px font-semibold text-sky-700 dark:text-sky-300"
+          >
+            <ZapIcon class="size-2.5" />{info.provider}
+          </span>
+        {/if}
+        {#if info.scraper}
+          <span class="rounded bg-foreground/10 px-1.5 py-px text-foreground/80">
+            {info.scraper}
+          </span>
+        {/if}
+        {#if info.health}
+          <span
+            class={`rounded-md px-1.5 py-px font-medium ${healthBadgeClass(info.health)}`}
+          >
+            {healthLabel(info.health)}
+          </span>
+        {/if}
       {/if}
 
-      {#if playable && info.audio === "risky"}
-        <span
-          class="flex items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-warning-foreground"
-          title={m.watch_row_audio_risky_title()}
-        >
-          <VolumeXIcon class="size-2.5" /> {m.watch_row_may_be_silent()}
-        </span>
+      {#if format !== "verbatim"}
+        {#if info.quality}
+          <span
+            class={`rounded-md px-1.5 py-px font-semibold ${qualityClass(info.quality)}`}
+          >
+            {info.quality}
+          </span>
+        {/if}
+        {#if info.source}<span class="rounded bg-foreground/5 px-1 py-px"
+            >{info.source}</span
+          >{/if}
+        {#if info.videoCodec}<span
+            class="rounded bg-foreground/5 px-1 py-px"
+            >{info.videoCodec}</span
+          >{/if}
+        {#if info.hdr}<span
+            class="rounded-md bg-fuchsia-500/15 px-1.5 py-px font-semibold text-fuchsia-700 dark:text-fuchsia-300"
+            >{info.hdr}</span
+          >{/if}
+        {#if info.tenBit}<span class="rounded bg-foreground/5 px-1 py-px"
+            >10-bit</span
+          >{/if}
+        {#if info.audioCodec}<span
+            class="rounded bg-foreground/5 px-1 py-px"
+            >{info.audioCodec}</span
+          >{/if}
+        {#each info.languages as lang (lang)}
+          <span class="rounded bg-foreground/5 px-1 py-px">{lang}</span>
+        {/each}
+
+        {#if info.size}<span class="text-foreground/60">{info.size}</span
+          >{/if}
+        {#if row.kind === "p2p" && info.seeders != null}
+          <span
+            class="flex items-center gap-0.5 font-medium text-emerald-700 dark:text-emerald-400"
+          >
+            <UsersIcon class="size-2.5" />{info.seeders}
+          </span>
+        {/if}
+        {#if row.kind === "p2p"}
+          <span class="rounded bg-foreground/5 px-1 py-px">P2P</span>
+        {/if}
       {/if}
-      {#if playable && info.video === "risky"}
+
+      {#if serverTranscodeEnabled && needsTranscode}
         <span
-          class="flex items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-warning-foreground"
-          title={m.watch_row_video_risky_title()}
+          class="flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-px font-medium text-sky-700 dark:text-sky-300"
+          title={m.watch_row_will_transcode_title()}
         >
-          <FilmIcon class="size-2.5" /> {m.watch_row_may_not_play()}
+          <RefreshCwIcon class="size-2.5" /> {m.watch_row_will_transcode()}
         </span>
+      {:else}
+        {#if playable && info.audio === "risky"}
+          <span
+            class="flex items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-warning-foreground"
+            title={m.watch_row_audio_risky_title()}
+          >
+            <VolumeXIcon class="size-2.5" /> {m.watch_row_may_be_silent()}
+          </span>
+        {/if}
+        {#if playable && info.video === "risky"}
+          <span
+            class="flex items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-warning-foreground"
+            title={m.watch_row_video_risky_title()}
+          >
+            <FilmIcon class="size-2.5" /> {m.watch_row_may_not_play()}
+          </span>
+        {/if}
       {/if}
       {#if !playable}<span
           class="rounded bg-warning/15 px-1 py-px text-warning-foreground"
           >{m.watch_row_external()}</span
         >{/if}
     </div>
+    {#if format === "verbatim" && info.rawDescription}
+      <p class="mt-1 line-clamp-3 whitespace-pre-line text-[11px] text-muted-foreground">
+        {info.rawDescription}
+      </p>
+    {/if}
   </div>
 </button>
