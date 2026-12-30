@@ -180,7 +180,7 @@ jobs:
           set -euo pipefail
           bun install --frozen-lockfile --ignore-scripts
           bun run sync
-          bunx vitest run --maxWorkers=2 --testTimeout=15000
+          bun run test:unit --maxWorkers=2 --testTimeout=15000
 
       - name: Push updated local-main
         if: steps.rebase_local.outputs.rebased == 'true'
