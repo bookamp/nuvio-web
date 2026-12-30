@@ -24,6 +24,7 @@ export function createPlaybackDiagnostics(deps: {
 	fatalError: () => string | null;
 	onLoad: () => void;
 	onFatal: (message: string) => void;
+	onAutoplayBlocked?: () => void;
 	audioPreference: () => AudioPreference;
 	/** Swaps the source to the in-browser or server fix : see `media.fix`. */
 	tryFix: (reason: FixReason) => Promise<boolean>;
@@ -44,6 +45,7 @@ export function createPlaybackDiagnostics(deps: {
 		video: deps.video,
 		onLoad: deps.onLoad,
 		onFatal: deps.onFatal,
+		onAutoplayBlocked: deps.onAutoplayBlocked,
 		audioPreference: deps.audioPreference,
 		audioRisky: deps.audioRisky,
 		serverTranscodeEnabled: deps.serverTranscodeEnabled,

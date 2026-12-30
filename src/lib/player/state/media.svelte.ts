@@ -8,7 +8,10 @@ import {
 	attachNativeAudioTracks,
 	type VideoWithAudioTracks,
 } from "#lib/player/media.js";
-import type { ServerTranscodeSession } from "#lib/player/server-transcode-session.js";
+import type {
+	ServerHlsSession,
+	ServerTranscodeSession,
+} from "#lib/player/server-transcode-session.js";
 import type {
 	AudioPreference,
 	TransmuxReason,
@@ -16,7 +19,7 @@ import type {
 } from "#lib/player/transmux-session.js";
 
 export type FixReason = TransmuxReason | "video";
-type FixSession = TransmuxSession | ServerTranscodeSession;
+type FixSession = TransmuxSession | ServerTranscodeSession | ServerHlsSession;
 
 interface MediaDeps {
 	src: () => string;
@@ -24,6 +27,7 @@ interface MediaDeps {
 	/** New source: the component clears its own playback flags here. */
 	onLoad: () => void;
 	onFatal: (message: string) => void;
+	onAutoplayBlocked?: () => void;
 	/** The track to start on, applied once a source shows more than one. */
 	audioPreference: () => AudioPreference;
 	audioRisky?: () => boolean;
@@ -39,6 +43,7 @@ interface AttachHooks {
 	onFatal: (message: string) => void;
 	onAudio: (tracks: AudioTrackList, active: number) => void;
 	onHls: (instance: Hls | null) => void;
+	onAutoplayBlocked?: () => void;
 }
 
 /** A plain `src`: a direct file, or HLS the browser plays itself (Safari). */
@@ -136,7 +141,12 @@ function attachTransmux(
 	hooks: AttachHooks,
 ) {
 	hooks.onAudio(fix.session.audioTracks, fix.session.activeAudioTrack);
-	return fix.session.attach(el, fix.resumeAt, hooks.onFatal);
+	return fix.session.attach(
+		el,
+		fix.resumeAt,
+		hooks.onFatal,
+		hooks.onAutoplayBlocked,
+	);
 }
 
 interface AudioFix {
@@ -373,6 +383,7 @@ export function createPlayerMedia(deps: MediaDeps) {
 		onHls: (instance) => {
 			hls = instance;
 		},
+		onAutoplayBlocked: deps.onAutoplayBlocked,
 	};
 
 	$effect(() => {
@@ -381,10 +392,7 @@ export function createPlayerMedia(deps: MediaDeps) {
 		if (!(el && src)) {
 			return;
 		}
-		// Same source, new pipeline : playback state carries over.
 		const fix = sourceFix.active;
-		// Only the element, the source and the fix re-attach: the audio
-		// preference read on the way would tear the pipeline down on every pick.
 		return untrack(() => {
 			if (fix) {
 				return attachTransmux(el, fix, hooks);

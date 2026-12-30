@@ -4,7 +4,19 @@ import type { PlayerTransportState } from "./transport-state.svelte.ts";
 // WebKit stalls silently on unsupported containers (e.g. Matroska) instead of
 // firing `MEDIA_ERR_SRC_NOT_SUPPORTED`; rescue a direct source that stays at
 // `HAVE_NOTHING` without metadata or error.
-const NATIVE_STALL_TIMEOUT_MS = 10_000;
+const NATIVE_STALL_TIMEOUT_MS = 5000;
+
+export function isServerOrBlobSrc(
+	elementSrc: string | null | undefined,
+): boolean {
+	if (!elementSrc) {
+		return false;
+	}
+	return (
+		elementSrc.startsWith("blob:") ||
+		elementSrc.includes("/api/player/transcode/")
+	);
+}
 
 export function shouldRecoverStalledNativeLoad(input: {
 	src: string;
@@ -19,7 +31,7 @@ export function shouldRecoverStalledNativeLoad(input: {
 			input.loading &&
 			!input.src.toLowerCase().includes(".m3u8") &&
 			input.elementSrc &&
-			!input.elementSrc.startsWith("blob:") &&
+			!isServerOrBlobSrc(input.elementSrc) &&
 			input.readyState < haveMetadata,
 	);
 }
@@ -160,28 +172,25 @@ export function createPlayerLoadLifecycle(deps: {
 
 	function onMediaError() {
 		const video = deps.video();
-		// The HLS path reports its own fatals via `Hls.Events.ERROR`.
 		if (deps.src().toLowerCase().includes(".m3u8")) {
+			return;
+		}
+		if (video && isServerOrBlobSrc(video.getAttribute("src") ?? video.src)) {
+			deps.onFatal(m.player_error_stream());
+			deps.state.loading = false;
 			return;
 		}
 		const mediaError = video?.error;
 		const code = mediaError?.code;
-
-		// `SRC_NOT_SUPPORTED` (4) means the container/codec can't be played at
-		// all : no point retrying, but a refused container can be re-muxed.
 		if (!mediaError || code === mediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
 			handleUnsupportedSource(deps, deps.src());
 			return;
 		}
-
-		// A network / decode error mid-load (debrid + torrent links stall and
-		// hiccup): try one silent reload from the last position before giving up.
 		if (!recoveryAttempted && video) {
 			recoveryAttempted = true;
 			reloadFromLastPosition(video, deps.state);
 			return;
 		}
-
 		deps.onFatal(m.player_error_stopped());
 		deps.state.loading = false;
 	}

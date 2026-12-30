@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { shouldRecoverStalledNativeLoad } from "./load-lifecycle.svelte.ts";
+import {
+	isServerOrBlobSrc,
+	shouldRecoverStalledNativeLoad,
+} from "./load-lifecycle.svelte.ts";
 
-describe("shouldRecoverStalledNativeLoad", () => {
-	it("returns true when a native non-blob stream stays loading at HAVE_NOTHING", () => {
+describe("load-lifecycle HLS & stall helpers", () => {
+	it("recognizes blob MSE and server transcode URLs", () => {
+		expect(isServerOrBlobSrc("blob:https://nuvio.example/123")).toBe(true);
+		expect(
+			isServerOrBlobSrc("/api/player/transcode/abc-123/playlist.m3u8?audio=0"),
+		).toBe(true);
+		expect(isServerOrBlobSrc("https://cdn.example/movie.mkv")).toBe(false);
+	});
+
+	it("triggers stall recovery only for direct native streams at HAVE_NOTHING", () => {
 		expect(
 			shouldRecoverStalledNativeLoad({
 				src: "https://cdn.example/stream/123",
@@ -11,9 +22,14 @@ describe("shouldRecoverStalledNativeLoad", () => {
 				readyState: 0,
 			}),
 		).toBe(true);
-	});
-
-	it("returns false for blob MSE sources, HLS streams, or once metadata has loaded", () => {
+		expect(
+			shouldRecoverStalledNativeLoad({
+				src: "https://cdn.example/stream/123",
+				loading: true,
+				elementSrc: "/api/player/transcode/abc/playlist.m3u8?audio=0",
+				readyState: 0,
+			}),
+		).toBe(false);
 		expect(
 			shouldRecoverStalledNativeLoad({
 				src: "https://cdn.example/stream/123",
