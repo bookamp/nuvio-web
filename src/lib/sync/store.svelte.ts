@@ -22,30 +22,29 @@ import {
 } from "./reconcile.ts";
 import { collapseByShow } from "./show-identity.ts";
 import { flushWrites, syncDeltas, syncSnapshot } from "./sync.remote.ts";
-import type {
-	ContentType,
-	HistoryRecord,
-	LibraryInput,
-	LibraryRecord,
-	MarkWatchedInput,
-	PendingWrite,
-	ProgressInput,
-	ProgressRecord,
-	SyncChanges,
-	SyncChannelMessage,
-	SyncCursors,
-	WatchKey,
-} from "./types.ts";
 import {
 	applyTouched,
+	type ContentType,
 	EMPTY_CURSORS,
+	type HistoryRecord,
 	historyKey,
+	isFiniteProgress,
+	type LibraryInput,
+	type LibraryRecord,
 	libraryKey,
 	libraryRecordFromInput,
 	MAX_FLUSH_WRITES,
+	type MarkWatchedInput,
+	type PendingWrite,
 	PROFILE_MISMATCH_STATUS,
+	type ProgressInput,
+	type ProgressRecord,
 	progressKeyFor,
+	type SyncChanges,
+	type SyncChannelMessage,
+	type SyncCursors,
 	syncOwner,
+	type WatchKey,
 	writeKey,
 	writeTarget,
 } from "./types.ts";
@@ -366,7 +365,7 @@ class SyncStore {
 	}
 
 	saveProgress(input: ProgressInput): void {
-		if (input.duration <= 0) {
+		if (!isFiniteProgress(input)) {
 			return;
 		}
 		this.#pushProgress([input]);

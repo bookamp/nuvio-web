@@ -56,7 +56,7 @@ export interface ResumeRow {
 function latestRowPerTitle(rows: readonly ProgressRecord[]): ProgressRecord[] {
 	const seen = new Set<string>();
 	return rows
-		.filter((row) => row.duration > 60_000)
+		.filter((row) => Number.isFinite(row.duration) && row.duration > 60_000)
 		.sort((a, b) => b.lastWatched - a.lastWatched)
 		.filter((row) => {
 			if (seen.has(row.contentId)) {

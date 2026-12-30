@@ -278,6 +278,16 @@ describe("pullContinueWatching naming", () => {
 		const [item] = await pullContinueWatching(nuvio, lookup());
 		expect(item.name).toBe("Six");
 	});
+
+	it("skips rows whose duration is null or non-finite", async () => {
+		const nuvio = nuvioWith([
+			row({ content_id: "ttBad1", duration: null as never }),
+			row({ content_id: "ttBad2", duration: Number.POSITIVE_INFINITY }),
+			row({ content_id: "ttGood", duration: 1_800_000 }),
+		]);
+		const items = await pullContinueWatching(nuvio, named);
+		expect(items.map((item) => item.id)).toEqual(["ttGood"]);
+	});
 });
 
 describe("pullContinueWatching meta failures", () => {

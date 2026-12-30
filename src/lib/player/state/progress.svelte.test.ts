@@ -46,6 +46,16 @@ describe("createProgressReporter", () => {
 		expect(onProgress).not.toHaveBeenCalled();
 	});
 
+	it("skips non-finite durations so Infinity/NaN never corrupt watch progress", () => {
+		const { media, onProgress, reporter } = setup();
+		media.currentTime = 59;
+		media.duration = Number.POSITIVE_INFINITY;
+		reporter.flush();
+		media.duration = Number.NaN;
+		reporter.flush();
+		expect(onProgress).not.toHaveBeenCalled();
+	});
+
 	it("never lets a reset to the start overwrite real progress", () => {
 		const { media, onProgress, reporter } = setup();
 		media.duration = 1200;
