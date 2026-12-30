@@ -369,10 +369,15 @@ export class ServerTranscodeSession {
 			await this.#waitForBufferHeadroom(attached.el, mine);
 		}
 		await idle(attached.buffer);
-		if (
-			mine === this.#generation &&
-			attached.mediaSource.readyState === "open"
-		) {
+		if (mine !== this.#generation) {
+			return;
+		}
+		const buffered = attached.el.buffered;
+		if (buffered.length === 0 || buffered.end(buffered.length - 1) <= 0) {
+			attached.onFatal(m.player_error_stream());
+			return;
+		}
+		if (attached.mediaSource.readyState === "open") {
 			attached.mediaSource.endOfStream();
 		}
 	}
