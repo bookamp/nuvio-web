@@ -3,6 +3,7 @@ import {
 	audioSupport,
 	// biome-ignore lint/suspicious/noDeprecatedImports: this suite covers the back-compat alias
 	describeStream,
+	formatCustomStreamTemplate,
 	formatFileSize,
 	isPlayable,
 	matchStream,
@@ -450,5 +451,32 @@ describe("AIOStreams provider, scraper, health, and verbatim extraction", () => 
 			}),
 		);
 		expect(fromUrl.provider).toBe("TorBox");
+	});
+
+	it("formats custom stream templates cleanly and collapses empty tokens", () => {
+		const torbox = stream({
+			addonName: "AIOStreams",
+			description:
+				"DV HDR • 28.1 GB • DD+ Atmos 5.1 • ⚡ TB • ⚙️ MediaFusion (RSS Feed: BFTW)",
+			filename: "Movie.2026.2160p.WEB-DL.HEVC.mkv",
+			bingeGroup: "com.aiostreams.viren070|torbox|false|2160p",
+		});
+		const meta = streamMeta(torbox);
+
+		expect(
+			formatCustomStreamTemplate(
+				"{provider} • {health} • {scraper}\n{quality} · {videoCodec} · {audioCodec} · {size}",
+				{ addonName: "AIOStreams", info: meta },
+			),
+		).toBe(
+			"TorBox • MediaFusion (RSS Feed: BFTW)\n4K · HEVC · Atmos · 28.1 GB",
+		);
+
+		expect(
+			formatCustomStreamTemplate("{provider} | {hdr} | {size}", {
+				addonName: "AIOStreams",
+				info: streamMeta(stream({ description: "1080p • 4.2 GB" })),
+			}),
+		).toBe("4.2 GB");
 	});
 });

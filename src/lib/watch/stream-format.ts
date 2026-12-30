@@ -429,6 +429,119 @@ export function describeStream(stream: ResolvedStream): StreamMeta {
 	return streamMeta(stream);
 }
 
+/** Supported placeholder names for user-defined custom stream card templates. */
+export const CUSTOM_STREAM_TOKENS = [
+	"provider",
+	"scraper",
+	"health",
+	"quality",
+	"source",
+	"videoCodec",
+	"audioCodec",
+	"hdr",
+	"size",
+	"languages",
+	"seeders",
+	"addon",
+	"title",
+	"filename",
+	"description",
+] as const;
+
+const EMPTY_TOKEN = "\uE000";
+
+function cleanCustomLine(line: string): string {
+	let out = line;
+	// Collapse adjacent empty tokens sharing whitespace/separators until stable.
+	for (let i = 0; i < 6; i++) {
+		const next = out
+			.replace(/\uE000+(?:\s*[•·|,/+–—-]?\s*\uE000+)+/g, EMPTY_TOKEN)
+			.replace(/(?:\s*[•·|,/+–—-]\s*)+\uE000+(?=\s*[•·|,/+–—-])/g, "");
+		if (next === out) {
+			break;
+		}
+		out = next;
+	}
+	return out
+		.replace(/^\s*\uE000+(?:\s*[•·|,/+–—-]\s*|\s+)?/, "")
+		.replace(/(?:\s*[•·|,/+–—-]\s*|\s+)?\uE000+\s*$/, "")
+		.replaceAll(EMPTY_TOKEN, "")
+		.replace(/[ \t]{2,}/g, " ")
+		.trim();
+}
+
+function healthDisplayLabel(health: StreamHealth | null): string {
+	if (health === "verified") {
+		return "Verified";
+	}
+	if (health === "unchecked") {
+		return "Unchecked";
+	}
+	if (health === "damaged") {
+		return "Damaged";
+	}
+	return "";
+}
+
+const CUSTOM_TOKEN_ALIASES: Record<string, string> = {
+	resolution: "quality",
+	codec: "videocodec",
+	audio: "audiocodec",
+	tenbit: "bit",
+	lang: "languages",
+};
+
+function customTokenValue(
+	rawKey: string,
+	stream: { addonName: string; info: StreamMeta },
+): string | null {
+	const mapped =
+		CUSTOM_TOKEN_ALIASES[rawKey.toLowerCase()] ?? rawKey.toLowerCase();
+	const { info } = stream;
+	const entries: Record<string, string | null | undefined> = {
+		provider: info.provider,
+		scraper: info.scraper,
+		health: healthDisplayLabel(info.health),
+		quality: info.quality,
+		source: info.source,
+		videocodec: info.videoCodec,
+		audiocodec: info.audioCodec,
+		hdr: info.hdr,
+		bit: info.tenBit ? "10-bit" : "",
+		size: info.size,
+		languages: info.languages.join(" "),
+		seeders: info.seeders != null ? String(info.seeders) : "",
+		addon: stream.addonName,
+		title: info.title,
+		filename: info.filename,
+		description: info.rawDescription,
+	};
+	return mapped in entries ? (entries[mapped] ?? "") : null;
+}
+
+/** Renders a user-editable `{token}` template string against a parsed stream. */
+export function formatCustomStreamTemplate(
+	template: string,
+	stream: { addonName: string; info: StreamMeta },
+): string {
+	const source = template.trim();
+	if (!source) {
+		return "";
+	}
+	return source
+		.split(/\r?\n/)
+		.map((line) =>
+			cleanCustomLine(
+				line.replace(/\{([a-zA-Z0-9_]+)\}/g, (full, rawKey: string) => {
+					const val = customTokenValue(rawKey, stream);
+					return val === null ? full : val || EMPTY_TOKEN;
+				}),
+			),
+		)
+		.filter(Boolean)
+		.join("\n");
+}
+
 export function formatFileSize(bytes: number | null): string | null {
 	if (!bytes || bytes <= 0) {
 		return null;

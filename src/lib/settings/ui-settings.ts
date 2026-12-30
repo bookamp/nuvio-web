@@ -37,8 +37,17 @@ export const STREAM_QUALITIES = [
 export type StreamQuality = (typeof STREAM_QUALITIES)[number];
 
 /** How sources are rendered in the Sources drawer (`default` = parsed chips). */
-export const STREAM_FORMATS = ["default", "provider", "verbatim"] as const;
+export const STREAM_FORMATS = [
+	"default",
+	"provider",
+	"verbatim",
+	"custom",
+] as const;
 export type StreamFormat = (typeof STREAM_FORMATS)[number];
+
+/** Default template used when `streamFormat` is `"custom"`. */
+export const DEFAULT_CUSTOM_STREAM_FORMAT =
+	"{provider} • {scraper} • {quality} · {videoCodec} · {audioCodec} · {size}";
 
 /** App a picked source is handed to; `browser` = the built-in player. */
 export const EXTERNAL_PLAYERS = [
@@ -98,8 +107,10 @@ export const uiSettingsSchema = v.object({
 	touchGestures: v.fallback(v.boolean(), true),
 	/** Resolution the player auto-picks from a source list; "auto" = addon order. */
 	preferredQuality: v.fallback(v.picklist(STREAM_QUALITIES), "auto"),
-	/** How stream cards render addon labels: `default` chips, `provider` badges, or `verbatim` description. */
+	/** How stream cards render addon labels: `default` chips, `provider` badges, `verbatim` description, or `custom` template. */
 	streamFormat: v.fallback(v.picklist(STREAM_FORMATS), "default"),
+	/** User-defined format template when `streamFormat` is `"custom"`. */
+	customStreamFormat: v.fallback(v.string(), DEFAULT_CUSTOM_STREAM_FORMAT),
 	externalPlayer: v.fallback(v.picklist(EXTERNAL_PLAYERS), "browser"),
 	subtitleSize: v.fallback(v.picklist(SUBTITLE_SIZES), "medium"),
 	/** CSS colour for subtitle text. */
@@ -148,6 +159,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 	touchGestures: true,
 	preferredQuality: "auto",
 	streamFormat: "default",
+	customStreamFormat: DEFAULT_CUSTOM_STREAM_FORMAT,
 	externalPlayer: "browser",
 	subtitleSize: "medium",
 	subtitleColor: "#ffffff",

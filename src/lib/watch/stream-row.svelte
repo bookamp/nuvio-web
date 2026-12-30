@@ -11,8 +11,12 @@
 	import ZapIcon from "@lucide/svelte/icons/zap";
 	import { m } from "#lib/i18n/index.js";
 	import { theme } from "#lib/settings/theme.svelte.js";
-	import type { StreamFormat } from "#lib/settings/ui-settings.js";
 	import {
+		DEFAULT_CUSTOM_STREAM_FORMAT,
+		type StreamFormat,
+	} from "#lib/settings/ui-settings.js";
+	import {
+		formatCustomStreamTemplate,
 		isPlayable,
 		type ResolvedStream,
 		type StreamKind,
@@ -26,6 +30,7 @@
 		disabled,
 		serverTranscodeEnabled = false,
 		format = theme.current.streamFormat,
+		customFormat = theme.current.customStreamFormat,
 		onclick,
 	}: {
 		row: ResolvedStream & { info: StreamMeta; kind: StreamKind };
@@ -34,10 +39,19 @@
 		disabled: boolean;
 		serverTranscodeEnabled?: boolean;
 		format?: StreamFormat;
+		customFormat?: string;
 		onclick: () => void;
 	} = $props();
 
 	const info = $derived(row.info);
+	const customText = $derived(
+		format === "custom"
+			? formatCustomStreamTemplate(
+					customFormat || DEFAULT_CUSTOM_STREAM_FORMAT,
+					row,
+				)
+			: "",
+	);
 	const playable = $derived(isPlayable(row));
 	const needsTranscode = $derived(
 		playable && (info.audio === "risky" || info.video === "risky"),
@@ -137,7 +151,7 @@
         {/if}
       {/if}
 
-      {#if format !== "verbatim"}
+      {#if format !== "verbatim" && format !== "custom"}
         {#if info.quality}
           <span
             class={`rounded-md px-1.5 py-px font-semibold ${qualityClass(info.quality)}`}
@@ -214,6 +228,10 @@
     {#if format === "verbatim" && info.rawDescription}
       <p class="mt-1 line-clamp-3 whitespace-pre-line text-[11px] text-muted-foreground">
         {info.rawDescription}
+      </p>
+    {:else if format === "custom" && customText}
+      <p class="mt-1 line-clamp-3 whitespace-pre-line text-[11px] text-muted-foreground">
+        {customText}
       </p>
     {/if}
   </div>

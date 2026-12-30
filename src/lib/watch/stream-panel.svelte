@@ -573,6 +573,7 @@
               {row}
               {serverTranscodeEnabled}
               format={theme.current.streamFormat}
+              customFormat={theme.current.customStreamFormat}
               current={current?.index === row.index
                 ? current.playing
                   ? "playing"
