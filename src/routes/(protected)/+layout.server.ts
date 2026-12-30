@@ -62,6 +62,7 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch }) => {
 			.map((entry) => ({
 				id: entry.id,
 				name: entry.display_name,
+				category: entry.category,
 				url: safeAvatarUrl(
 					resolveAvatarUrl(entry.storage_path),
 					builtInSession,
