@@ -4,7 +4,8 @@ import {
 	type TranscodeSessionEntry,
 } from "./transcode.ts";
 
-export const HLS_SEGMENT_SECONDS = 2;
+export const HLS_SEGMENT_SECONDS = 4;
+export const HLS_TARGET_DURATION_SECONDS = 6;
 export const COPY_EVENT_MAX_START_SECONDS = 16;
 const MAX_EMBEDDED_SUBTITLE_STREAMS = 16;
 
@@ -41,7 +42,7 @@ export function buildHlsPlaylist(
 	const lines = [
 		"#EXTM3U",
 		"#EXT-X-VERSION:3",
-		`#EXT-X-TARGETDURATION:${HLS_SEGMENT_SECONDS}`,
+		`#EXT-X-TARGETDURATION:${HLS_TARGET_DURATION_SECONDS}`,
 		"#EXT-X-MEDIA-SEQUENCE:0",
 		"#EXT-X-PLAYLIST-TYPE:VOD",
 	];

@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -57,24 +58,17 @@ interface HlsRunner {
 }
 
 const hlsRunners = new Map<string, HlsRunner>();
+const pendingStarts = new Map<string, Promise<HlsRunner>>();
 
 function hlsRootDir(sessionId: string): string {
 	return path.join(os.tmpdir(), "nuvio-transcode-hls", sessionId);
 }
 
-export function getActiveHlsMode(session: TranscodeSessionEntry): HlsMode {
-	return hlsRunners.get(session.id)?.mode ?? resolveHlsMode(session, 0);
-}
-
-function killRunner(sessionId: string, runner: HlsRunner | undefined): void {
+function stopRunnerProcess(runner: HlsRunner | undefined): void {
 	if (!runner) {
 		return;
 	}
 	runner.killed = true;
-	if (runner.hostFfmpeg) {
-		void stopHostHlsJob(runner.hostFfmpeg, sessionId);
-		runner.hostFfmpeg = null;
-	}
 	if (runner.process) {
 		try {
 			runner.process.kill("SIGKILL");
@@ -88,8 +82,13 @@ function killRunner(sessionId: string, runner: HlsRunner | undefined): void {
 /** Remove all temporary HLS segment files and kill any active HLS ffmpeg writer for a session. */
 export function cleanupHlsSession(sessionId: string): void {
 	const runner = hlsRunners.get(sessionId);
-	killRunner(sessionId, runner);
+	stopRunnerProcess(runner);
+	if (runner?.hostFfmpeg) {
+		void stopHostHlsJob(runner.hostFfmpeg, sessionId);
+		runner.hostFfmpeg = null;
+	}
 	hlsRunners.delete(sessionId);
+	pendingStarts.delete(sessionId);
 	fs.rmSync(hlsRootDir(sessionId), { recursive: true, force: true });
 }
 
@@ -128,6 +127,37 @@ function spawnLocalRunner(
 	});
 }
 
+export function getActiveHlsMode(session: TranscodeSessionEntry): HlsMode {
+	return hlsRunners.get(session.id)?.mode ?? resolveHlsMode(session, 0);
+}
+
+function isRunnerReusable(
+	existing: HlsRunner | undefined,
+	mode: HlsMode,
+	audioIndex: number,
+	segmentIndex: number,
+): existing is HlsRunner {
+	if (
+		!existing ||
+		existing.mode !== mode ||
+		existing.audioIndex !== audioIndex
+	) {
+		return false;
+	}
+	if (mode === "fmp4") {
+		return (
+			!existing.exited || fs.existsSync(path.join(existing.dir, "live.m3u8"))
+		);
+	}
+	return (
+		segmentIndex >= existing.startSegment &&
+		(fs.existsSync(segmentPath(existing.dir, segmentIndex)) ||
+			(!existing.exited &&
+				segmentIndex <=
+					existing.highestRequested + SEQUENTIAL_LOOKAHEAD_SEGMENTS))
+	);
+}
+
 async function startRunner(input: {
 	session: TranscodeSessionEntry;
 	mode: HlsMode;
@@ -136,8 +166,13 @@ async function startRunner(input: {
 	onError?: (message: string) => void;
 }): Promise<HlsRunner> {
 	const { session, mode, audioIndex, startSegment, onError } = input;
-	cleanupHlsSession(session.id);
-	const dir = hlsRootDir(session.id);
+	const previous = hlsRunners.get(session.id);
+	stopRunnerProcess(previous);
+
+	const rootDir = hlsRootDir(session.id);
+	fs.mkdirSync(rootDir, { recursive: true, mode: 0o777 });
+	fs.chmodSync(rootDir, 0o777);
+	const dir = path.join(rootDir, crypto.randomUUID().slice(0, 8));
 	fs.mkdirSync(dir, { recursive: true, mode: 0o777 });
 	fs.chmodSync(dir, 0o777);
 
@@ -186,11 +221,17 @@ async function startRunner(input: {
 		);
 		if (started) {
 			runner.hostFfmpeg = session.hostFfmpeg;
+			if (previous?.dir) {
+				fs.rmSync(previous.dir, { recursive: true, force: true });
+			}
 			return runner;
 		}
 	}
 
 	spawnLocalRunner(runner, args, onError);
+	if (previous?.dir) {
+		fs.rmSync(previous.dir, { recursive: true, force: true });
+	}
 	return runner;
 }
 
@@ -212,11 +253,15 @@ async function checkHostStatusIfDue(
 	runner: HlsRunner,
 	lastCheck: number,
 ): Promise<number> {
-	if (!runner.hostFfmpeg || Date.now() - lastCheck < HOST_STATUS_POLL_MS) {
+	if (
+		runner.killed ||
+		!runner.hostFfmpeg ||
+		Date.now() - lastCheck < HOST_STATUS_POLL_MS
+	) {
 		return lastCheck;
 	}
 	const status = await pollHostHlsStatus(runner.hostFfmpeg, sessionId);
-	if (status?.exited) {
+	if (status?.exited && !runner.killed) {
 		runner.exited = true;
 		runner.exitError = status.exitError;
 	}
@@ -236,6 +281,9 @@ async function waitForFile(input: {
 	while (Date.now() < deadline) {
 		if (input.signal?.aborted) {
 			throw new Error("HLS segment request aborted");
+		}
+		if (input.runner.killed) {
+			throw new Error("HLS runner replaced");
 		}
 		if (fs.existsSync(input.file)) {
 			return fsp.readFile(input.file);
@@ -269,41 +317,49 @@ async function ensureRunner(
 		}) => void;
 	},
 ): Promise<HlsRunner> {
+	await pendingStarts.get(session.id)?.catch(() => undefined);
 	const existing = hlsRunners.get(session.id);
-	const reusable =
-		existing &&
-		existing.mode === options.mode &&
-		existing.audioIndex === options.audioIndex &&
-		(options.mode === "fmp4" ||
-			(options.segmentIndex >= existing.startSegment &&
-				(fs.existsSync(segmentPath(existing.dir, options.segmentIndex)) ||
-					(!existing.exited &&
-						options.segmentIndex <=
-							existing.highestRequested + SEQUENTIAL_LOOKAHEAD_SEGMENTS))));
+	if (
+		isRunnerReusable(
+			existing,
+			options.mode,
+			options.audioIndex,
+			options.segmentIndex,
+		)
+	) {
+		existing.highestRequested = Math.max(
+			existing.highestRequested,
+			options.segmentIndex,
+		);
+		return existing;
+	}
 
-	let runner: HlsRunner;
-	if (reusable) {
-		runner = existing;
-	} else {
-		runner = await startRunner({
-			session,
-			mode: options.mode,
-			audioIndex: options.audioIndex,
-			startSegment: options.segmentIndex,
-			onError: options.onError,
-		});
+	const startPromise = startRunner({
+		session,
+		mode: options.mode,
+		audioIndex: options.audioIndex,
+		startSegment: options.segmentIndex,
+		onError: options.onError,
+	});
+	pendingStarts.set(session.id, startPromise);
+	try {
+		const runner = await startPromise;
 		options.onStart?.({
 			mode: runner.mode,
 			startSegment: runner.startSegment,
 			audioIndex: options.audioIndex,
 			host: Boolean(runner.hostFfmpeg),
 		});
+		runner.highestRequested = Math.max(
+			runner.highestRequested,
+			options.segmentIndex,
+		);
+		return runner;
+	} finally {
+		if (pendingStarts.get(session.id) === startPromise) {
+			pendingStarts.delete(session.id);
+		}
 	}
-	runner.highestRequested = Math.max(
-		runner.highestRequested,
-		options.segmentIndex,
-	);
-	return runner;
 }
 
 /** Pre-warm an HLS runner immediately after probe completes. */
@@ -363,6 +419,9 @@ export async function readHlsEventPlaylist(
 	while (Date.now() < deadline) {
 		if (options.signal?.aborted) {
 			throw new Error("HLS playlist request aborted");
+		}
+		if (runner.killed) {
+			throw new Error("HLS runner replaced");
 		}
 		if (fs.existsSync(m3u8File)) {
 			// biome-ignore lint/performance/noAwaitInLoops: polling until first fMP4 segment commits
@@ -461,6 +520,9 @@ async function waitForFmp4Window(
 	while (Date.now() < deadline) {
 		if (signal?.aborted) {
 			throw new Error("HLS subtitle request aborted");
+		}
+		if (runner.killed) {
+			return;
 		}
 		if (fs.existsSync(m3u8File)) {
 			// biome-ignore lint/performance/noAwaitInLoops: polling until fMP4 segment time covers subtitle window
