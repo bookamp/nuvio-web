@@ -215,6 +215,11 @@
 				fatalError = message;
 				onUnplayable?.(transport.currentTime || startTime);
 			},
+			onAutoplayBlocked: () => {
+				started = true;
+				transport.loading = false;
+				transport.controlsVisible = true;
+			},
 			audioPreference: () => ({
 				languages: audioLanguages,
 				track: initialAudioTrack,
@@ -360,7 +365,6 @@
 	function onPlaying() {
 		onReady();
 		void mobile.enterImmersive();
-		convertingAudio = false;
 		if (!boostRestored) {
 			boostRestored = true;
 			if (initialBoost > 1) {
@@ -632,7 +636,7 @@
     {detailHref}
     {minimized}
     loading={transport.loading}
-    loadingLabel={convertingAudio
+    loadingLabel={convertingAudio && !started
       ? m.player_audio_converted()
       : m.player_loading_stream()}
     {fatalError}

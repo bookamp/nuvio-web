@@ -4,6 +4,7 @@ import type { Readable } from "node:stream";
 import { safeRequestHeaders } from "#lib/core/request-headers.js";
 import { audioTrackLabel, transmuxMime } from "#lib/player/transmux.js";
 import { pinnedFetch, safeFetch } from "./safe-fetch.ts";
+import { cleanupHlsSession } from "./transcode-hls.ts";
 
 let cachedFfmpegAvailable: boolean | null = null;
 
@@ -473,6 +474,7 @@ class TranscodeStore {
 			}
 		}
 		entry.activeProcesses.clear();
+		cleanupHlsSession(id);
 		this.#sessions.delete(id);
 		return true;
 	}

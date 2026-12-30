@@ -4,7 +4,7 @@ import type { AudioTrackOption } from "#lib/player/media.js";
 import { bufferedAhead, type TimeRange } from "#lib/player/transmux.js";
 import type { AudioPreference } from "#lib/player/transmux-session.js";
 
-const AHEAD_SECONDS = 30;
+const AHEAD_SECONDS = 15;
 const PROBE_TIMEOUT_MS = 20_000;
 
 interface ServerAudioTrack extends AudioTrackOption {
@@ -32,6 +32,7 @@ interface Attachment {
 	buffer: SourceBuffer;
 	mime: string;
 	onFatal: (message: string) => void;
+	onBufferError: () => void;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -134,20 +135,42 @@ async function probeSupported(
 	return null;
 }
 
+function supportsNativeHls(): boolean {
+	if (
+		typeof document === "undefined" ||
+		typeof document.createElement !== "function"
+	) {
+		return false;
+	}
+	return (
+		document
+			.createElement("video")
+			.canPlayType("application/vnd.apple.mpegurl") !== ""
+	);
+}
+
 /**
- * Probes `src` on the server with `ffprobe` and prepares an MSE-backed
- * server-side FFmpeg transcode/remux session for streams the browser cannot
- * decode locally (e.g. AC-3/DTS/TrueHD over plain HTTP, or AVI/Xvid).
+ * Probes `src` on the server with `ffprobe` and prepares either a native HLS
+ * transcode session (on iOS browsers lacking standard `MediaSource`) or an
+ * MSE-backed fMP4 transcode/remux session.
  */
 export async function prepareServerTranscode(
 	src: string,
 	preference: AudioPreference,
 	options: ServerTranscodeOptions = {},
-): Promise<ServerTranscodeSession | null> {
-	if (
-		typeof MediaSource === "undefined" ||
-		!(src.startsWith("http://") || src.startsWith("https://"))
-	) {
+): Promise<ServerTranscodeSession | ServerHlsSession | null> {
+	if (!(src.startsWith("http://") || src.startsWith("https://"))) {
+		return null;
+	}
+	if (typeof MediaSource === "undefined" && supportsNativeHls()) {
+		const probe = await requestProbe(src, options);
+		if (!probe) {
+			return null;
+		}
+		const active = pickInitialTrack(probe.audioTracks, preference);
+		return new ServerHlsSession(probe, active);
+	}
+	if (typeof MediaSource === "undefined") {
 		return null;
 	}
 	const probe = await probeSupported(src, options);
@@ -156,6 +179,116 @@ export async function prepareServerTranscode(
 	}
 	const active = pickInitialTrack(probe.audioTracks, preference);
 	return new ServerTranscodeSession(probe, active);
+}
+
+/**
+ * Feeds on-demand 1080p H.264 + AAC HLS playlists from the server directly into
+ * `<video>` for iOS Safari/Chrome (`AVPlayer`), avoiding `ManagedMediaSource`
+ * quota and timestamp quirks.
+ */
+export class ServerHlsSession {
+	readonly audioTracks: AudioTrackOption[];
+	readonly #probe: ProbeResponse;
+	#active: number;
+	#disposed = false;
+	#el: HTMLVideoElement | null = null;
+	#onAutoplayBlocked: (() => void) | undefined;
+	#pendingSeek: number | null = null;
+	#onLoadedMetadata: (() => void) | null = null;
+
+	constructor(probe: ProbeResponse, active: number) {
+		this.#probe = probe;
+		this.#active = active;
+		this.audioTracks = probe.audioTracks.map((track) => ({
+			id: track.id,
+			label: track.label,
+			language: track.language,
+			original: track.original,
+		}));
+	}
+
+	get activeAudioTrack(): number {
+		return this.#active;
+	}
+
+	get converting(): boolean {
+		const track = this.#probe.audioTracks[this.#active];
+		return track ? !track.copy : false;
+	}
+
+	get disposed(): boolean {
+		return this.#disposed;
+	}
+
+	#playlistUrl(): string {
+		const audio = Math.max(0, this.#active);
+		return `/api/player/transcode/${encodeURIComponent(this.#probe.sessionId)}/playlist.m3u8?audio=${audio}`;
+	}
+
+	#loadAt(el: HTMLVideoElement, startAt: number): void {
+		if (this.#onLoadedMetadata) {
+			el.removeEventListener("loadedmetadata", this.#onLoadedMetadata);
+			this.#onLoadedMetadata = null;
+		}
+		this.#pendingSeek = startAt > 0 ? startAt : null;
+		const onLoaded = () => {
+			// biome-ignore lint/suspicious/noUnnecessaryConditions: dispose() sets #disposed asynchronously before loadedmetadata fires
+			if (this.#disposed) {
+				return;
+			}
+			if (this.#pendingSeek !== null) {
+				el.currentTime = this.#pendingSeek;
+				this.#pendingSeek = null;
+			}
+			void el.play().catch((error: unknown) => {
+				if (error instanceof DOMException && error.name === "NotAllowedError") {
+					this.#onAutoplayBlocked?.();
+				}
+			});
+		};
+		this.#onLoadedMetadata = onLoaded;
+		el.addEventListener("loadedmetadata", onLoaded, { once: true });
+		el.src = this.#playlistUrl();
+		el.load();
+	}
+
+	attach(
+		el: HTMLVideoElement,
+		startAt: number,
+		_onFatal: (message: string) => void,
+		onAutoplayBlocked?: () => void,
+	): () => void {
+		this.#el = el;
+		this.#onAutoplayBlocked = onAutoplayBlocked;
+		this.#loadAt(el, startAt);
+		return () => {
+			this.dispose();
+			if (this.#onLoadedMetadata) {
+				el.removeEventListener("loadedmetadata", this.#onLoadedMetadata);
+				this.#onLoadedMetadata = null;
+			}
+			el.removeAttribute("src");
+			el.load();
+		};
+	}
+
+	selectAudioTrack(id: number): void {
+		if (!this.#el || id === this.#active || !this.#probe.audioTracks[id]) {
+			return;
+		}
+		this.#active = id;
+		this.#loadAt(this.#el, this.#el.currentTime);
+	}
+
+	dispose(): void {
+		// biome-ignore lint/suspicious/noUnnecessaryConditions: dispose() sets it
+		if (this.#disposed) {
+			return;
+		}
+		this.#disposed = true;
+		this.#el = null;
+		deleteServerSession(this.#probe.sessionId);
+	}
 }
 
 /**
@@ -202,6 +335,7 @@ export class ServerTranscodeSession {
 		el: HTMLVideoElement,
 		startAt: number,
 		onFatal: (message: string) => void,
+		onAutoplayBlocked?: () => void,
 	): () => void {
 		const mediaSource = new MediaSource();
 		const objectUrl = URL.createObjectURL(mediaSource);
@@ -221,21 +355,41 @@ export class ServerTranscodeSession {
 				if (this.#probe.duration > 0) {
 					mediaSource.duration = this.#probe.duration;
 				}
+				const onBufferError = () => {
+					// biome-ignore lint/suspicious/noUnnecessaryConditions: dispose() sets #disposed asynchronously before buffer error fires
+					if (!this.#disposed) {
+						onFatal(m.player_error_stream());
+					}
+				};
+				buffer.addEventListener("error", onBufferError);
 				this.#attached = {
 					el,
 					mediaSource,
 					buffer,
 					mime: this.#probe.mime,
 					onFatal,
+					onBufferError,
 				};
 				el.currentTime = startAt;
 				el.addEventListener("seeking", onSeeking);
+				void el.play().catch((error: unknown) => {
+					if (
+						error instanceof DOMException &&
+						error.name === "NotAllowedError"
+					) {
+						onAutoplayBlocked?.();
+					}
+				});
 				void this.#restart(startAt);
 			},
 			{ once: true },
 		);
 		el.src = objectUrl;
 		return () => {
+			this.#attached?.buffer.removeEventListener(
+				"error",
+				this.#attached.onBufferError,
+			);
 			this.dispose();
 			el.removeEventListener("seeking", onSeeking);
 			URL.revokeObjectURL(objectUrl);
@@ -270,10 +424,17 @@ export class ServerTranscodeSession {
 	}
 
 	async #evict({ el, buffer }: Attachment): Promise<void> {
-		const behind = el.currentTime - 10;
+		const behind = el.currentTime - 5;
 		if (behind > 0) {
 			buffer.remove(0, behind);
 			await idle(buffer);
+		} else if (buffer.buffered.length > 0) {
+			const end = buffer.buffered.end(buffer.buffered.length - 1);
+			const aheadKeep = el.currentTime + 5;
+			if (end > aheadKeep) {
+				buffer.remove(aheadKeep, end);
+				await idle(buffer);
+			}
 		}
 		await sleep(500);
 	}
