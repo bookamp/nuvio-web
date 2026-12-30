@@ -331,8 +331,42 @@ function createSourceFix(
 	};
 }
 
+export function resolveEffectiveDuration(
+	elementDuration: number,
+	fallbackDuration: number,
+): number {
+	if (Number.isFinite(elementDuration) && elementDuration > 0) {
+		return elementDuration;
+	}
+	return Number.isFinite(fallbackDuration) && fallbackDuration > 0
+		? fallbackDuration
+		: 0;
+}
+
+function activeSessionDuration(fix: AudioFix | null): number {
+	const session = fix?.session;
+	if (!(session && "duration" in session)) {
+		return 0;
+	}
+	return Number.isFinite(session.duration) && session.duration > 0
+		? session.duration
+		: 0;
+}
+
 function createHlsSubtitleControls(active: () => AudioFix | null) {
 	return {
+		/** Probed duration (in seconds) when the active fix session carries one. */
+		get duration() {
+			return activeSessionDuration(active());
+		},
+		/** The fix is running: its audio was planned (copied or converted). */
+		get fixing() {
+			return Boolean(active());
+		},
+		/** The fix is running and its audio is converted, not copied. */
+		get convertingAudio() {
+			return Boolean(active()?.session.converting);
+		},
 		/** Native HLS on the server manages subtitles (addon + embedded WebVTT). */
 		get hlsSubtitles() {
 			const session = active()?.session;
@@ -468,14 +502,6 @@ export function createPlayerMedia(deps: MediaDeps) {
 		},
 		/** From the audio menu : switch and close is the caller's job. */
 		selectAudioTrack,
-		/** The fix is running: its audio was planned (copied or converted). */
-		get fixing() {
-			return Boolean(sourceFix.active);
-		},
-		/** The fix is running and its audio is converted, not copied. */
-		get convertingAudio() {
-			return Boolean(sourceFix.active?.session.converting);
-		},
 		...hlsControls,
 		fix: sourceFix.request,
 	};

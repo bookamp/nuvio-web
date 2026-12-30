@@ -1,3 +1,4 @@
+import { resolveEffectiveDuration } from "./media.svelte.ts";
 import type { PlayerTransportState } from "./transport-state.svelte.ts";
 
 type WebKitFullscreenVideo = HTMLVideoElement & {
@@ -59,9 +60,11 @@ export function createPlayerTransportActions(deps: {
 		if (!video) {
 			return;
 		}
-		const upper = Number.isFinite(video.duration)
-			? video.duration
-			: Number.POSITIVE_INFINITY;
+		const effective = resolveEffectiveDuration(
+			video.duration,
+			deps.state.duration,
+		);
+		const upper = effective > 0 ? effective : Number.POSITIVE_INFINITY;
 		video.currentTime = Math.min(Math.max(0, video.currentTime + delta), upper);
 	}
 

@@ -17,6 +17,7 @@
 	import { createPlaybackDiagnostics } from "#lib/player/state/diagnostics.svelte.js";
 	import { createInfoOverlayController } from "#lib/player/state/info-overlay.svelte.js";
 	import type { FixReason } from "#lib/player/state/media.svelte.js";
+	import { resolveEffectiveDuration } from "#lib/player/state/media.svelte.js";
 	import { createMediaSession } from "#lib/player/state/media-session.svelte.js";
 	import { createPlaybackMilestones } from "#lib/player/state/milestones.svelte.js";
 	import { createMobilePlayback } from "#lib/player/state/mobile.svelte.js";
@@ -185,8 +186,10 @@
 	});
 
 	// New source: clear everything scoped to the previous stream.
+	let videoDuration = $state(0);
 	function resetForNewSource() {
 		fatalError = null;
+		videoDuration = 0;
 		milestones.reset();
 		infoOverlay.reset();
 		player.reset();
@@ -231,6 +234,13 @@
 			// still belongs to the video it was made for.
 			onProgress: () => onProgress,
 		});
+
+	$effect(() => {
+		transport.duration = resolveEffectiveDuration(
+			videoDuration,
+			media.duration,
+		);
+	});
 
 	createMediaSession({
 		video: () => video,
@@ -503,8 +513,15 @@
 			togglePlay: player.togglePlay,
 			seek: player.seek,
 			seekToFraction: (fraction) => {
-				if (video && Number.isFinite(video.duration)) {
-					video.currentTime = video.duration * fraction;
+				if (!video) {
+					return;
+				}
+				const total = resolveEffectiveDuration(
+					video.duration,
+					transport.duration,
+				);
+				if (total > 0) {
+					video.currentTime = total * fraction;
 				}
 			},
 			changeRate: (step) => {
@@ -623,7 +640,7 @@
       bind:this={video}
       bind:paused={transport.paused}
       bind:currentTime={transport.currentTime}
-      bind:duration={transport.duration}
+      bind:duration={videoDuration}
       bind:volume={transport.volume}
       bind:muted={transport.muted}
       bind:buffered={transport.buffered}
