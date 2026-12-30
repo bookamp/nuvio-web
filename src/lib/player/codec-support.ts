@@ -1,3 +1,5 @@
+import { resolveMediaSource } from "./transmux.ts";
+
 /**
  * Ask the browser whether it can decode a given video codec *before* handing a
  * source to `<video>` : the label-based `videoSupport` in `stream-format.ts` is
@@ -47,11 +49,7 @@ export function browserCanPlayCodec(codecLabel: string | null): CodecVerdict {
 		return "unsupported";
 	}
 
-	const mse = (
-		globalThis as {
-			MediaSource?: { isTypeSupported?: (type: string) => boolean };
-		}
-	).MediaSource;
+	const mse = resolveMediaSource()?.ctor;
 	if (mse?.isTypeSupported) {
 		return mse.isTypeSupported(mime) ? "supported" : "unsupported";
 	}
