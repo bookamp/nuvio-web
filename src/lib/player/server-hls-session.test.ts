@@ -66,6 +66,7 @@ describe("ServerHlsSession for iOS browsers without MediaSource", () => {
 		expect(session).toBeInstanceOf(ServerHlsSession);
 		expect(session?.activeAudioTrack).toBe(1);
 		expect(session?.converting).toBe(true);
+		expect((session as ServerHlsSession).duration).toBe(120);
 
 		const listeners = new Map<string, () => void>();
 		const onAutoplayBlocked = vi.fn();

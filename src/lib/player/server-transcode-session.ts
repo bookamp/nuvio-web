@@ -43,17 +43,28 @@ interface Attachment {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function ranges(buffered: TimeRanges): TimeRange[] {
-	const list: TimeRange[] = [];
-	for (let index = 0; index < buffered.length; index++) {
-		list.push({ start: buffered.start(index), end: buffered.end(index) });
-	}
-	return list;
-}
+const probeDuration = (duration: number): number =>
+	Number.isFinite(duration) && duration > 0 ? duration : 0;
 
-function ahead(el: HTMLVideoElement): number {
-	return bufferedAhead(ranges(el.buffered), el.currentTime);
-}
+const mapProbeAudioTracks = (probe: ProbeResponse): AudioTrackOption[] =>
+	probe.audioTracks.map(({ id, label, language, original }) => ({
+		id,
+		label,
+		language,
+		original,
+	}));
+
+const isConvertingTrack = (probe: ProbeResponse, active: number): boolean =>
+	Boolean(probe.audioTracks[active] && !probe.audioTracks[active].copy);
+
+const ranges = (buffered: TimeRanges): TimeRange[] =>
+	Array.from({ length: buffered.length }, (_, index) => ({
+		start: buffered.start(index),
+		end: buffered.end(index),
+	}));
+
+const ahead = (el: HTMLVideoElement): number =>
+	bufferedAhead(ranges(el.buffered), el.currentTime);
 
 function idle(buffer: SourceBuffer): Promise<void> {
 	return buffer.updating
@@ -206,6 +217,7 @@ export async function prepareServerTranscode(
 export class ServerHlsSession {
 	readonly hlsManaged = true;
 	readonly audioTracks: AudioTrackOption[];
+	readonly duration: number;
 	readonly #probe: ProbeResponse;
 	#active: number;
 	#mode: "fmp4" | "ts";
@@ -223,12 +235,8 @@ export class ServerHlsSession {
 		this.#probe = probe;
 		this.#active = active;
 		this.#mode = probe.canCopyVideo && initialStartAt <= 16 ? "fmp4" : "ts";
-		this.audioTracks = probe.audioTracks.map((track) => ({
-			id: track.id,
-			label: track.label,
-			language: track.language,
-			original: track.original,
-		}));
+		this.duration = probeDuration(probe.duration);
+		this.audioTracks = mapProbeAudioTracks(probe);
 	}
 
 	get activeAudioTrack(): number {
@@ -236,8 +244,7 @@ export class ServerHlsSession {
 	}
 
 	get converting(): boolean {
-		const track = this.#probe.audioTracks[this.#active];
-		return track ? !track.copy : false;
+		return isConvertingTrack(this.#probe, this.#active);
 	}
 
 	get disposed(): boolean {
@@ -412,6 +419,7 @@ export class ServerHlsSession {
  */
 export class ServerTranscodeSession {
 	readonly audioTracks: AudioTrackOption[];
+	readonly duration: number;
 	readonly #probe: ProbeResponse;
 	#active: number;
 	#disposed = false;
@@ -423,12 +431,8 @@ export class ServerTranscodeSession {
 	constructor(probe: ProbeResponse, active: number) {
 		this.#probe = probe;
 		this.#active = active;
-		this.audioTracks = probe.audioTracks.map((track) => ({
-			id: track.id,
-			label: track.label,
-			language: track.language,
-			original: track.original,
-		}));
+		this.duration = probeDuration(probe.duration);
+		this.audioTracks = mapProbeAudioTracks(probe);
 	}
 
 	get activeAudioTrack(): number {
@@ -436,8 +440,7 @@ export class ServerTranscodeSession {
 	}
 
 	get converting(): boolean {
-		const track = this.#probe.audioTracks[this.#active];
-		return track ? !track.copy : false;
+		return isConvertingTrack(this.#probe, this.#active);
 	}
 
 	get disposed(): boolean {

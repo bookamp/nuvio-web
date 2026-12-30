@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { openFixSession } from "./media.svelte.ts";
+import { openFixSession, resolveEffectiveDuration } from "./media.svelte.ts";
 
 const PREF = { languages: ["eng"], track: null };
 
@@ -246,5 +246,16 @@ describe("openFixSession server transcode opt-in gate", () => {
 				startAt: 420,
 			},
 		);
+	});
+});
+
+describe("resolveEffectiveDuration", () => {
+	it("prefers finite positive element duration, falling back to probed session duration for growing fMP4 HLS", () => {
+		expect(resolveEffectiveDuration(7768.2, 7768.2)).toBe(7768.2);
+		expect(resolveEffectiveDuration(Number.POSITIVE_INFINITY, 7768.224)).toBe(
+			7768.224,
+		);
+		expect(resolveEffectiveDuration(Number.NaN, 120)).toBe(120);
+		expect(resolveEffectiveDuration(Number.POSITIVE_INFINITY, 0)).toBe(0);
 	});
 });
