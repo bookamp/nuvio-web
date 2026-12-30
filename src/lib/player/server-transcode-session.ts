@@ -29,6 +29,7 @@ export interface ServerTranscodeOptions {
 	headers?: Record<string, string>;
 	forceVideoTranscode?: boolean;
 	forceAudioTranscode?: boolean;
+	startAt?: number;
 }
 
 interface Attachment {
@@ -91,6 +92,8 @@ async function requestProbe(
 				headers: options.headers,
 				forceVideoTranscode: options.forceVideoTranscode ?? false,
 				forceAudioTranscode: options.forceAudioTranscode ?? false,
+				startAt: options.startAt ?? 0,
+				preferHls: preferServerHls(),
 			}),
 			signal: controller.signal,
 		});
@@ -158,6 +161,11 @@ function supportsNativeHls(): boolean {
 	);
 }
 
+/** Whether the browser lacks standard `MediaSource` and should use native HLS on the server. */
+export function preferServerHls(): boolean {
+	return typeof MediaSource === "undefined" && supportsNativeHls();
+}
+
 /**
  * Probes `src` on the server with `ffprobe` and prepares either a native HLS
  * transcode session (on iOS browsers lacking standard `MediaSource`) or an
@@ -171,13 +179,13 @@ export async function prepareServerTranscode(
 	if (!(src.startsWith("http://") || src.startsWith("https://"))) {
 		return null;
 	}
-	if (typeof MediaSource === "undefined" && supportsNativeHls()) {
+	if (preferServerHls()) {
 		const probe = await requestProbe(src, options);
 		if (!probe) {
 			return null;
 		}
 		const active = pickInitialTrack(probe.audioTracks, preference);
-		return new ServerHlsSession(probe, active);
+		return new ServerHlsSession(probe, active, options.startAt ?? 0);
 	}
 	if (!resolveMediaSource()) {
 		return null;
@@ -196,18 +204,25 @@ export async function prepareServerTranscode(
  * quota and timestamp quirks.
  */
 export class ServerHlsSession {
+	readonly hlsManaged = true;
 	readonly audioTracks: AudioTrackOption[];
 	readonly #probe: ProbeResponse;
 	#active: number;
+	#mode: "fmp4" | "ts";
 	#disposed = false;
 	#el: HTMLVideoElement | null = null;
 	#onAutoplayBlocked: (() => void) | undefined;
 	#pendingSeek: number | null = null;
 	#onLoadedMetadata: (() => void) | null = null;
+	#onSeeking: (() => void) | null = null;
+	#activeSubId: string | null = null;
+	readonly #subCache = new Map<string, string>();
+	readonly #subLabels = new Set<string>();
 
-	constructor(probe: ProbeResponse, active: number) {
+	constructor(probe: ProbeResponse, active: number, initialStartAt = 0) {
 		this.#probe = probe;
 		this.#active = active;
+		this.#mode = probe.canCopyVideo && initialStartAt <= 16 ? "fmp4" : "ts";
 		this.audioTracks = probe.audioTracks.map((track) => ({
 			id: track.id,
 			label: track.label,
@@ -231,13 +246,90 @@ export class ServerHlsSession {
 
 	#playlistUrl(): string {
 		const audio = Math.max(0, this.#active);
-		return `/api/player/transcode/${encodeURIComponent(this.#probe.sessionId)}/playlist.m3u8?audio=${audio}`;
+		const sub = this.#activeSubId
+			? `&sub=${encodeURIComponent(this.#activeSubId)}`
+			: "";
+		const mode =
+			this.#mode === "ts" && this.#probe.canCopyVideo ? "&mode=ts" : "";
+		return `/api/player/transcode/${encodeURIComponent(this.#probe.sessionId)}/playlist.m3u8?audio=${audio}${sub}${mode}`;
 	}
 
-	#loadAt(el: HTMLVideoElement, startAt: number): void {
+	isUploadedAddonLabel(label: string): boolean {
+		return this.#subLabels.has(label);
+	}
+
+	async setAddonSubtitle(
+		sub: {
+			key: string;
+			label: string;
+			language: string;
+			vtt: string;
+		} | null,
+	): Promise<boolean> {
+		// biome-ignore lint/suspicious/noUnnecessaryConditions: dispose() updates #disposed asynchronously
+		if (this.#disposed) {
+			return false;
+		}
+		if (!sub) {
+			if (this.#activeSubId === null) {
+				return true;
+			}
+			this.#activeSubId = null;
+			if (this.#el) {
+				this.#loadAt(this.#el, this.#el.currentTime);
+			}
+			return true;
+		}
+		let subId = this.#subCache.get(sub.key);
+		if (!subId) {
+			const response = await fetch(
+				`/api/player/transcode/${encodeURIComponent(this.#probe.sessionId)}/subtitles`,
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(sub),
+				},
+			).catch(() => null);
+			if (!response?.ok) {
+				return false;
+			}
+			const data = (await response.json()) as { subId?: string };
+			if (!data.subId) {
+				return false;
+			}
+			subId = data.subId;
+			this.#subCache.set(sub.key, subId);
+			this.#subLabels.add(sub.label);
+		}
+		// biome-ignore lint/suspicious/noUnnecessaryConditions: dispose() may run while awaiting fetch
+		if (this.#disposed) {
+			return false;
+		}
+		if (this.#activeSubId === subId) {
+			return true;
+		}
+		this.#activeSubId = subId;
+		if (this.#el) {
+			this.#loadAt(this.#el, this.#el.currentTime);
+		}
+		return true;
+	}
+
+	#detachListeners(el: HTMLVideoElement): void {
 		if (this.#onLoadedMetadata) {
 			el.removeEventListener("loadedmetadata", this.#onLoadedMetadata);
 			this.#onLoadedMetadata = null;
+		}
+		if (this.#onSeeking) {
+			el.removeEventListener("seeking", this.#onSeeking);
+			this.#onSeeking = null;
+		}
+	}
+
+	#loadAt(el: HTMLVideoElement, startAt: number): void {
+		this.#detachListeners(el);
+		if (this.#mode === "fmp4" && startAt > 16) {
+			this.#mode = "ts";
 		}
 		this.#pendingSeek = startAt > 0 ? startAt : null;
 		const onLoaded = () => {
@@ -257,6 +349,22 @@ export class ServerHlsSession {
 		};
 		this.#onLoadedMetadata = onLoaded;
 		el.addEventListener("loadedmetadata", onLoaded, { once: true });
+		if (this.#mode === "fmp4") {
+			const onSeeking = () => {
+				// biome-ignore lint/suspicious/noUnnecessaryConditions: dispose() sets #disposed asynchronously
+				if (this.#disposed || this.#mode !== "fmp4" || el.currentTime <= 16) {
+					return;
+				}
+				const end =
+					el.seekable?.length > 0 ? el.seekable.end(el.seekable.length - 1) : 0;
+				if (el.currentTime > end + 2) {
+					this.#mode = "ts";
+					this.#loadAt(el, el.currentTime);
+				}
+			};
+			this.#onSeeking = onSeeking;
+			el.addEventListener("seeking", onSeeking);
+		}
 		el.src = this.#playlistUrl();
 		el.load();
 	}
@@ -272,10 +380,7 @@ export class ServerHlsSession {
 		this.#loadAt(el, startAt);
 		return () => {
 			this.dispose();
-			if (this.#onLoadedMetadata) {
-				el.removeEventListener("loadedmetadata", this.#onLoadedMetadata);
-				this.#onLoadedMetadata = null;
-			}
+			this.#detachListeners(el);
 			el.removeAttribute("src");
 			el.load();
 		};

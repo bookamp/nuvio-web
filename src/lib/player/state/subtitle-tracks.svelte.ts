@@ -1,4 +1,4 @@
-import { decodeSubtitle, vttBlobUrl } from "#lib/player/subtitles.js";
+import { decodeSubtitle, toVtt, vttBlobUrl } from "#lib/player/subtitles.js";
 
 interface TrackSource {
 	key: string;
@@ -17,6 +17,7 @@ interface TrackSource {
  */
 export function createSubtitleTracks(tracks: () => TrackSource[]) {
 	let ready = $state<Record<string, string>>({});
+	let vttText = $state<Record<string, string>>({});
 	let failed = $state<Record<string, true>>({});
 	let objectUrls: string[] = [];
 
@@ -32,6 +33,7 @@ export function createSubtitleTracks(tracks: () => TrackSource[]) {
 		void tracks();
 		revokeAll();
 		ready = {};
+		vttText = {};
 		failed = {};
 		return revokeAll;
 	});
@@ -54,10 +56,12 @@ export function createSubtitleTracks(tracks: () => TrackSource[]) {
 			if (!response.ok) {
 				throw new Error(`subtitle fetch ${response.status}`);
 			}
-			const url = vttBlobUrl(
+			const vtt = toVtt(
 				decodeSubtitle(new Uint8Array(await response.arrayBuffer())),
 			);
+			const url = vttBlobUrl(vtt);
 			objectUrls.push(url);
+			vttText = { ...vttText, [key]: vtt };
 			ready = { ...ready, [key]: url };
 			return true;
 		} catch {
@@ -70,6 +74,10 @@ export function createSubtitleTracks(tracks: () => TrackSource[]) {
 		/** `key → blob: URL` for tracks already fetched + converted. */
 		get ready() {
 			return ready;
+		},
+		/** `key → WebVTT string` for tracks already fetched + converted. */
+		get vttText() {
+			return vttText;
 		},
 		/** `key → true` for tracks whose fetch failed (CORS / dead link). */
 		get failed() {

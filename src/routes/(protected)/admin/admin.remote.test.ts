@@ -12,42 +12,61 @@ vi.mock("@sveltejs/kit", () => ({
 	},
 }));
 
-const { data, logger, admin, mailer, notifier, guard } = vi.hoisted(() => {
-	const data = {
-		setLocked: vi.fn(),
-		setServerTranscodeSetting: vi.fn(),
-		addToAllowlist: vi.fn(),
-		removeFromAllowlist: vi.fn(),
-	};
-	const logger = { warn: vi.fn() };
-	const mailer = {
-		save: vi.fn(),
-		deliver: vi.fn(async () => ({ ok: true })),
-	};
-	const notifier = {
-		markRead: vi.fn(),
-		markAllRead: vi.fn(),
-		setEmailEnabled: vi.fn(),
-	};
-	const db = { marker: "db" };
-	const admin = { email: "boss@example.com" };
-	const services: Record<string, unknown> = {
-		LOGGER: logger,
-		MAILER_SERVICE: mailer,
-		ADMIN_NOTIFICATIONS: notifier,
-	};
-	const event = {
-		url: new URL("https://nuvio.example.com/admin"),
-		locals: {
-			services: {
-				get: (token: { name?: string }) =>
-					services[String(token)] ?? { connect: () => db },
+const { data, logger, admin, mailer, notifier, guard, hostProbe } = vi.hoisted(
+	() => {
+		const data = {
+			setLocked: vi.fn(),
+			setServerTranscodeSetting: vi.fn(),
+			readHostFfmpegSettings: vi.fn(() => ({
+				enabled: true,
+				url: "http://host.docker.internal:8787",
+				token: "secret",
+			})),
+			saveHostFfmpegSettings: vi.fn(),
+			addToAllowlist: vi.fn(),
+			removeFromAllowlist: vi.fn(),
+		};
+		const hostProbe = vi.fn(async () => ({ ok: true, videotoolbox: true }));
+		const logger = { warn: vi.fn() };
+		const mailer = {
+			save: vi.fn(),
+			deliver: vi.fn(async () => ({ ok: true })),
+		};
+		const notifier = {
+			markRead: vi.fn(),
+			markAllRead: vi.fn(),
+			setEmailEnabled: vi.fn(),
+		};
+		const db = { marker: "db" };
+		const admin = { email: "boss@example.com" };
+		const services: Record<string, unknown> = {
+			LOGGER: logger,
+			MAILER_SERVICE: mailer,
+			ADMIN_NOTIFICATIONS: notifier,
+		};
+		const event = {
+			url: new URL("https://nuvio.example.com/admin"),
+			locals: {
+				services: {
+					get: (token: { name?: string }) =>
+						services[String(token)] ?? { connect: () => db },
+				},
 			},
-		},
-	};
-	const guard = vi.fn(() => ({ event, email: admin.email }));
-	return { data, logger, admin, db, mailer, notifier, event, guard };
-});
+		};
+		const guard = vi.fn(() => ({ event, email: admin.email }));
+		return {
+			data,
+			logger,
+			admin,
+			db,
+			mailer,
+			notifier,
+			event,
+			guard,
+			hostProbe,
+		};
+	},
+);
 
 vi.mock("$app/server", () => ({
 	form: (_schema: unknown, fn: unknown) => fn,
@@ -66,10 +85,18 @@ vi.mock("#lib/services/admin-notifier.service.js", () => ({
 	ADMIN_NOTIFICATIONS: { toString: () => "ADMIN_NOTIFICATIONS" },
 }));
 
+vi.mock("#lib/server/host-ffmpeg.js", () => ({
+	probeHostFfmpeg: (...args: unknown[]) => hostProbe(...args),
+}));
+
 vi.mock("#lib/admin/admin-data.js", () => ({
 	setLocked: (...args: unknown[]) => data.setLocked(...args),
 	setServerTranscodeSetting: (...args: unknown[]) =>
 		data.setServerTranscodeSetting(...args),
+	readHostFfmpegSettings: (...args: unknown[]) =>
+		data.readHostFfmpegSettings(...args),
+	saveHostFfmpegSettings: (...args: unknown[]) =>
+		data.saveHostFfmpegSettings(...args),
 	addToAllowlist: (...args: unknown[]) => data.addToAllowlist(...args),
 	removeFromAllowlist: (...args: unknown[]) =>
 		data.removeFromAllowlist(...args),
@@ -251,6 +278,17 @@ describe("requireAdmin", () => {
 		["markNotificationRead", () => markNotificationRead({ id: 1 })],
 		["markAllNotificationsRead", () => markAllNotificationsRead({})],
 		["setNotificationEmail", () => setNotificationEmail({ enabled: "on" })],
+		[
+			"saveHostFfmpeg",
+			() =>
+				adminForms.saveHostFfmpeg({
+					enabled: true,
+					url: "http://host.docker.internal:8787",
+					_token: "",
+					clearToken: false,
+				} as never),
+		],
+		["testHostFfmpeg", () => adminForms.testHostFfmpeg({} as never)],
 	];
 
 	it.each(calls)(

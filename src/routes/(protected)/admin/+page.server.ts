@@ -2,6 +2,7 @@ import {
 	isLocked,
 	isServerTranscodeSettingEnabled,
 	listAllowlist,
+	readHostFfmpegView,
 } from "#lib/admin/admin-data.js";
 import { pullBackendRequests } from "#lib/admin/backends-data.js";
 import {
@@ -83,6 +84,7 @@ export const load: PageServerLoad = ({ parent, fetch }) => {
 	return {
 		locked: isLocked(db),
 		serverTranscodeEnabled: isServerTranscodeSettingEnabled(db),
+		hostFfmpeg: readHostFfmpegView(db),
 		allowlist: listAllowlist(db),
 		admins: [...services.get(ADMIN).emails],
 		theme: pullTheme().catch(() => null),

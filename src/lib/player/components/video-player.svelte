@@ -29,7 +29,7 @@
 	import { delayLabel } from "#lib/player/subtitles.js";
 	import type { VideoPlayerProps } from "#lib/player/types.js";
 	import { theme } from "#lib/settings/theme.svelte.js";
-	import { subtitleFontSize } from "#lib/settings/ui-settings.js";
+	import { renderedSubtitleFontSize } from "#lib/settings/ui-settings.js";
 	import { cn } from "#lib/utils.js";
 	import GestureFeedback from "./gesture-feedback.svelte";
 	import PlayerOverlays from "./overlays.svelte";
@@ -194,6 +194,7 @@
 		progress.reset();
 		mobile.reset();
 		started = false;
+		playbackStarted = false;
 		convertingAudio = false;
 		boostRestored = false;
 	}
@@ -217,6 +218,7 @@
 			},
 			onAutoplayBlocked: () => {
 				started = true;
+				playbackStarted = true;
 				transport.loading = false;
 				transport.controlsVisible = true;
 			},
@@ -280,6 +282,9 @@
 		preferredLanguage: () => preferredLanguage,
 		initialOffset: () => initialSubtitleOffset,
 		onOffset: (offset) => onPlaybackSettings?.({ subtitleOffset: offset }),
+		hlsSubtitles: () => media.hlsSubtitles,
+		isUploadedAddonSubtitle: (label) => media.isUploadedAddonSubtitle(label),
+		setHlsAddonSubtitle: (sub) => media.setHlsAddonSubtitle(sub),
 	});
 
 	// Cast to a TV via whichever API the browser has (Remote Playback /
@@ -363,6 +368,7 @@
 	// A restored boost waits for playback, then for a gesture if it must.
 	let boostRestored = false;
 	function onPlaying() {
+		playbackStarted = true;
 		onReady();
 		void mobile.enterImmersive();
 		if (!boostRestored) {
@@ -413,7 +419,15 @@
 		transport.duration ? bufferedEnd / transport.duration : 0,
 	);
 
-	const cueFontSize = $derived(subtitleFontSize(subtitleSize));
+	const cueFontSize = $derived(
+		renderedSubtitleFontSize(subtitleSize, boxWidth, boxHeight),
+	);
+	const effectiveZoomScale = $derived(
+		(media.hlsSubtitles && Boolean(captions.activeCaption)) ||
+			transport.fullscreen
+			? 1
+			: zoom.scale,
+	);
 	const cueBackground = $derived(
 		subtitleBackground ? "rgba(0,0,0,0.75)" : "transparent",
 	);
@@ -426,6 +440,7 @@
 	// No controls until the first frame: until then the source may still turn
 	// out not to play here, and go to mpv or the error screen instead.
 	let started = $state(false);
+	let playbackStarted = $state(false);
 
 	function onReady() {
 		started = true;
@@ -531,11 +546,45 @@
 			player.nudgeControls();
 		}
 	}
+
+	function syncFullscreen() {
+		const wkVideo = video as
+			| (HTMLVideoElement & { webkitDisplayingFullscreen?: boolean })
+			| null;
+		transport.fullscreen = Boolean(
+			document.fullscreenElement || wkVideo?.webkitDisplayingFullscreen,
+		);
+	}
+
+	$effect(() => {
+		const el = video;
+		if (!el) {
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const onBegin = () => {
+			transport.fullscreen = true;
+			captions.reassert();
+			clearTimeout(timer);
+			timer = setTimeout(() => captions.reassert(), 150);
+		};
+		const onEnd = () => {
+			clearTimeout(timer);
+			transport.fullscreen = Boolean(document.fullscreenElement);
+		};
+		el.addEventListener("webkitbeginfullscreen", onBegin);
+		el.addEventListener("webkitendfullscreen", onEnd);
+		return () => {
+			clearTimeout(timer);
+			el.removeEventListener("webkitbeginfullscreen", onBegin);
+			el.removeEventListener("webkitendfullscreen", onEnd);
+		};
+	});
 </script>
 
 <svelte:document
   onfullscreenchange={() => {
-    transport.fullscreen = Boolean(document.fullscreenElement);
+    syncFullscreen();
     mobile.onFullscreenChange();
   }}
 />
@@ -581,10 +630,12 @@
       autoplay
       class={cn(
         "size-full object-contain transition-transform duration-300",
-        zoom.scale !== 1 && "zoomed",
+        effectiveZoomScale !== 1 && "zoomed",
         gestures.enabled && "touch-none [-webkit-touch-callout:none]",
       )}
-      style:transform={zoom.scale === 1 ? undefined : `scale(${zoom.scale})`}
+      style:transform={effectiveZoomScale === 1
+        ? undefined
+        : `scale(${effectiveZoomScale})`}
       style:filter={gestures.brightness === 1
         ? undefined
         : `brightness(${gestures.brightness})`}
@@ -604,21 +655,23 @@
       onclick={onVideoClick}
       onended={player.onEndedInternal}
     >
-      {#each captions.options as track (track.key)}
-        {#if captions.ready[track.key]}
-          <track
-            data-addon
-            kind="subtitles"
-            srclang={track.lang}
-            label={track.key}
-            src={captions.ready[track.key]}
-          />
-        {/if}
-      {/each}
+      {#if !media.hlsSubtitles}
+        {#each captions.options as track (track.key)}
+          {#if captions.ready[track.key]}
+            <track
+              data-addon
+              kind="subtitles"
+              srclang={track.lang}
+              label={track.key}
+              src={captions.ready[track.key]}
+            />
+          {/if}
+        {/each}
+      {/if}
     </video>
   {/key}
 
-  {#if video && zoom.scale !== 1}
+  {#if video && effectiveZoomScale !== 1}
     <ZoomedCues {video} />
   {/if}
 
@@ -636,7 +689,7 @@
     {detailHref}
     {minimized}
     loading={transport.loading}
-    loadingLabel={convertingAudio && !started
+    loadingLabel={convertingAudio && !playbackStarted
       ? m.player_audio_converted()
       : m.player_loading_stream()}
     {fatalError}

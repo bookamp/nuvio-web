@@ -6,7 +6,10 @@
 	import MailIcon from "@lucide/svelte/icons/mail";
 	import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
 	import TrashIcon from "@lucide/svelte/icons/trash-2";
-	import type { AllowlistEntry } from "#lib/admin/admin-data.js";
+	import type {
+		AllowlistEntry,
+		HostFfmpegSettingsView,
+	} from "#lib/admin/admin-data.js";
 	import IconChip from "#lib/admin/icon-chip.svelte";
 	import * as Alert from "#lib/components/ui/alert/index.js";
 	import { Button } from "#lib/components/ui/button/index.js";
@@ -25,15 +28,18 @@
 	import {
 		allowEmail,
 		revokeEmail,
+		saveHostFfmpeg,
 		saveSmtpSettings,
 		sendTestEmail,
 		setInstanceLock,
 		setServerTranscode,
+		testHostFfmpeg,
 	} from "./admin.remote.ts";
 
 	let {
 		locked,
 		serverTranscodeEnabled,
+		hostFfmpeg,
 		ffmpegAvailable,
 		allowlist,
 		admins,
@@ -42,6 +48,7 @@
 	}: {
 		locked: boolean;
 		serverTranscodeEnabled: boolean;
+		hostFfmpeg: HostFfmpegSettingsView;
 		ffmpegAvailable: boolean;
 		allowlist: AllowlistEntry[];
 		admins: string[];
@@ -79,6 +86,8 @@
 
 	const fields = saveSmtpSettings.fields;
 	const testResult = $derived(sendTestEmail.result);
+	const hostFields = saveHostFfmpeg.fields;
+	const hostTestResult = $derived(testHostFfmpeg.result);
 </script>
 
 <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
@@ -370,6 +379,85 @@
           </Alert.Description>
         </Alert.Root>
       {/if}
+
+      <form {...saveHostFfmpeg} class="flex flex-col gap-4 rounded-lg border border-foreground/10 p-4">
+        <div class="flex flex-col gap-0.5">
+          <span class="text-sm font-medium">{m.admin_host_ffmpeg_title()}</span>
+          <span class="text-xs text-muted-foreground">{m.admin_host_ffmpeg_description()}</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <Checkbox
+            id="host-ffmpeg-enabled"
+            name={hostFields.enabled.as("checkbox").name}
+            checked={(hostFields.enabled.value() ?? hostFfmpeg.enabled) === true}
+            onCheckedChange={(value) => hostFields.enabled.set(value === true)}
+          />
+          <Label for="host-ffmpeg-enabled">{m.admin_host_ffmpeg_enable()}</Label>
+        </div>
+
+        <Field.FieldGroup class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field.Field data-invalid={issue(hostFields.url) ? true : undefined}>
+            <Field.FieldLabel for="host-ffmpeg-url">{m.admin_host_ffmpeg_url()}</Field.FieldLabel>
+            <Input
+              id="host-ffmpeg-url"
+              {...hostFields.url.as("url", hostFfmpeg.url)}
+              autocomplete="off"
+              placeholder="http://host.docker.internal:8787"
+            />
+            {#if issue(hostFields.url)}
+              <Field.FieldError>{issue(hostFields.url)}</Field.FieldError>
+            {/if}
+          </Field.Field>
+
+          <Field.Field>
+            <Field.FieldLabel for="host-ffmpeg-token">{m.admin_host_ffmpeg_token()}</Field.FieldLabel>
+            <Input
+              id="host-ffmpeg-token"
+              {...hostFields._token.as("password")}
+              autocomplete="new-password"
+              placeholder={hostFfmpeg.tokenSet ? m.admin_host_ffmpeg_token_set() : ""}
+            />
+            <Field.FieldDescription>
+              {hostFfmpeg.tokenSet ? m.admin_host_ffmpeg_token_set() : m.admin_host_ffmpeg_token_none()}
+            </Field.FieldDescription>
+            {#if hostFfmpeg.tokenSet}
+              <div class="flex items-center gap-2">
+                <Checkbox
+                  id="host-ffmpeg-clear-token"
+                  name={hostFields.clearToken.as("checkbox").name}
+                  checked={hostFields.clearToken.value() === true}
+                  onCheckedChange={(value) => hostFields.clearToken.set(value === true)}
+                />
+                <Label for="host-ffmpeg-clear-token">{m.admin_host_ffmpeg_token_clear()}</Label>
+              </div>
+            {/if}
+          </Field.Field>
+        </Field.FieldGroup>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <Button type="submit">{m.admin_host_ffmpeg_save()}</Button>
+        </div>
+      </form>
+
+      <form {...testHostFfmpeg} class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-foreground/10 p-4">
+        <Button type="submit" variant="outline">
+          {m.admin_host_ffmpeg_test()}
+        </Button>
+        {#if hostTestResult}
+          <p class="flex items-center gap-2 text-sm" role="status">
+            {#if hostTestResult.ok}
+              <CheckCircleIcon class="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              {hostTestResult.videotoolbox
+                ? m.admin_host_ffmpeg_test_ok_vt()
+                : m.admin_host_ffmpeg_test_ok_cpu()}
+            {:else}
+              <AlertCircleIcon class="size-4 text-destructive" aria-hidden="true" />
+              {m.admin_host_ffmpeg_test_error({ error: hostTestResult.error })}
+            {/if}
+          </p>
+        {/if}
+      </form>
     </Card.Content>
   </Card.Root>
 </div>

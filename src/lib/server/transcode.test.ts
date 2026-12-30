@@ -119,6 +119,7 @@ describe("buildProbeInfo", () => {
 					copy: false,
 				},
 			],
+			subtitleTracks: [],
 		});
 	});
 

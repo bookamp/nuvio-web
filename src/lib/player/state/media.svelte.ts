@@ -8,9 +8,10 @@ import {
 	attachNativeAudioTracks,
 	type VideoWithAudioTracks,
 } from "#lib/player/media.js";
-import type {
-	ServerHlsSession,
-	ServerTranscodeSession,
+import {
+	preferServerHls,
+	type ServerHlsSession,
+	type ServerTranscodeSession,
 } from "#lib/player/server-transcode-session.js";
 import type {
 	AudioPreference,
@@ -164,12 +165,17 @@ export async function openFixSession(
 		serverTranscodeEnabled: boolean;
 		videoBlocked: boolean;
 		containerBlocked?: boolean;
+		skipBrowserTransmux?: boolean;
 		headers?: Record<string, string>;
+		startAt?: number;
 		prepareInBrowser?: typeof import("#lib/player/transmux-session.js").prepareTransmux;
 		prepareOnServer?: typeof import("#lib/player/server-transcode-session.js").prepareServerTranscode;
 	},
 ): Promise<FixSession | null> {
-	if (reason !== "video" && !options.videoBlocked) {
+	const useServerHlsOnly =
+		options.serverTranscodeEnabled &&
+		(options.skipBrowserTransmux ?? preferServerHls());
+	if (reason !== "video" && !options.videoBlocked && !useServerHlsOnly) {
 		const transmux = await (options.prepareInBrowser
 			? Promise.resolve(options.prepareInBrowser(src, reason, preference))
 			: import("#lib/player/transmux-session.js").then(({ prepareTransmux }) =>
@@ -195,6 +201,7 @@ export async function openFixSession(
 		headers: options.headers,
 		forceVideoTranscode: reason === "video" || options.videoBlocked,
 		forceAudioTranscode: reason === "silent",
+		startAt: options.startAt,
 	};
 	return (
 		options.prepareOnServer
@@ -249,12 +256,15 @@ function createSourceFix(
 		const videoBlocked =
 			serverTranscodeEnabled && Boolean(deps.videoCodecBlocked?.());
 		const containerBlocked = browserCanOpenContainer(src) === "unsupported";
+		const resumeAt =
+			el.currentTime > 0 ? el.currentTime : (deps.startTime?.() ?? 0);
 		const session = await openFixSession(src, reason, deps.audioPreference(), {
 			audioRisky: Boolean(deps.audioRisky?.()),
 			serverTranscodeEnabled,
 			videoBlocked,
 			containerBlocked,
 			headers: deps.requestHeaders?.(),
+			startAt: resumeAt,
 		});
 		if (!session) {
 			if (
@@ -274,8 +284,6 @@ function createSourceFix(
 			session.dispose();
 			return true;
 		}
-		const resumeAt =
-			el.currentTime > 0 ? el.currentTime : (deps.startTime?.() ?? 0);
 		fix = { src, session, resumeAt };
 		return true;
 	}
@@ -319,6 +327,38 @@ function createSourceFix(
 			});
 			probing = { src, reason: effectiveReason, result };
 			return result;
+		},
+	};
+}
+
+function createHlsSubtitleControls(active: () => AudioFix | null) {
+	return {
+		/** Native HLS on the server manages subtitles (addon + embedded WebVTT). */
+		get hlsSubtitles() {
+			const session = active()?.session;
+			return Boolean(session && "hlsManaged" in session && session.hlsManaged);
+		},
+		isUploadedAddonSubtitle(label: string) {
+			const session = active()?.session;
+			return Boolean(
+				session &&
+					"isUploadedAddonLabel" in session &&
+					session.isUploadedAddonLabel(label),
+			);
+		},
+		setHlsAddonSubtitle(
+			sub: {
+				key: string;
+				label: string;
+				language: string;
+				vtt: string;
+			} | null,
+		) {
+			const session = active()?.session;
+			if (!(session && "setAddonSubtitle" in session)) {
+				return Promise.resolve(false);
+			}
+			return session.setAddonSubtitle(sub);
 		},
 	};
 }
@@ -411,6 +451,8 @@ export function createPlayerMedia(deps: MediaDeps) {
 		});
 	});
 
+	const hlsControls = createHlsSubtitleControls(() => sourceFix.active);
+
 	return {
 		get hls() {
 			return hls;
@@ -434,6 +476,7 @@ export function createPlayerMedia(deps: MediaDeps) {
 		get convertingAudio() {
 			return Boolean(sourceFix.active?.session.converting);
 		},
+		...hlsControls,
 		fix: sourceFix.request,
 	};
 }

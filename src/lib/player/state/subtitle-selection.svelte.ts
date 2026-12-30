@@ -14,6 +14,12 @@ export interface SubtitleSelectionState {
 	subtitleOffset: number;
 }
 
+function hlsAddonLabel(option: { name: string; addonName?: string }): string {
+	return option.addonName
+		? `${option.name} (${option.addonName})`
+		: option.name;
+}
+
 type CueTimings = WeakMap<TextTrackCue, { start: number; end: number }>;
 
 function shiftCues(
@@ -43,6 +49,111 @@ function showOnly(video: HTMLVideoElement, target: TextTrack | null) {
 	}
 }
 
+async function resolveReady(
+	catalog: SubtitleCatalog,
+	state: SubtitleSelectionState,
+	key: string,
+): Promise<boolean> {
+	if (catalog.ready[key]) {
+		return true;
+	}
+	state.pendingCaption = key;
+	const ok = await catalog.resolve(key);
+	state.pendingCaption = null;
+	if (!ok) {
+		toast.error(m.player_subtitle_load_failed());
+	}
+	return ok;
+}
+
+function activeTrackKey(
+	list: TextTrackList,
+	catalog: SubtitleCatalog,
+	activeAddon: { key: string; label: string } | null,
+): string | null {
+	const showing = Array.from(list).find(
+		(track) => track.mode === "showing" && isSubtitleKind(track),
+	);
+	if (!showing) {
+		return null;
+	}
+	if (activeAddon && showing.label === activeAddon.label) {
+		return activeAddon.key;
+	}
+	return catalog.keyOf(showing);
+}
+
+function reassertTrackShowing(
+	video: HTMLVideoElement | null,
+	catalog: SubtitleCatalog,
+	activeCaption: string | null,
+	activeAddon: { key: string; label: string } | null,
+): void {
+	if (!(video && activeCaption)) {
+		return;
+	}
+	if (activeAddon) {
+		const match = Array.from(video.textTracks).find(
+			(track) => isSubtitleKind(track) && track.label === activeAddon.label,
+		);
+		if (match) {
+			showOnly(video, match);
+		}
+		return;
+	}
+	const target = catalog.textTrack(activeCaption);
+	if (target) {
+		showOnly(video, target);
+	}
+}
+
+async function uploadHlsAddonTrack(input: {
+	key: string;
+	catalog: SubtitleCatalog;
+	state: SubtitleSelectionState;
+	upload?: (
+		sub: {
+			key: string;
+			label: string;
+			language: string;
+			vtt: string;
+		} | null,
+	) => Promise<boolean>;
+}): Promise<{ key: string; label: string } | null> {
+	const option = input.catalog.options.find((entry) => entry.key === input.key);
+	const vtt = input.catalog.vttText[input.key];
+	if (!(option && vtt && input.upload)) {
+		return null;
+	}
+	const label = hlsAddonLabel(option);
+	input.state.pendingCaption = input.key;
+	const uploaded = await input.upload({
+		key: input.key,
+		label,
+		language: option.lang,
+		vtt,
+	});
+	input.state.pendingCaption = null;
+	if (!uploaded) {
+		toast.error(m.player_subtitle_load_failed());
+		return null;
+	}
+	input.state.activeCaption = input.key;
+	return { key: input.key, label };
+}
+
+function isHlsAddonSelection(
+	catalog: SubtitleCatalog,
+	hlsSubtitles: (() => boolean) | undefined,
+	key: string | null,
+): boolean {
+	if (!(hlsSubtitles?.() && key)) {
+		return false;
+	}
+	const option = catalog.options.find((entry) => entry.key === key);
+	return Boolean(option && !option.embedded);
+}
+
 /**
  * Which caption is showing, and switching it: resolving the picked track's
  * WebVTT blob (via the catalog) before flipping the `<video>`'s own
@@ -53,6 +164,15 @@ export function createSubtitleSelection(deps: {
 	video: () => HTMLVideoElement | null;
 	initialOffset: () => number;
 	onOffset: (offset: number) => void;
+	hlsSubtitles?: () => boolean;
+	setHlsAddonSubtitle?: (
+		sub: {
+			key: string;
+			label: string;
+			language: string;
+			vtt: string;
+		} | null,
+	) => Promise<boolean>;
 }) {
 	const state = $state<SubtitleSelectionState>({
 		activeCaption: null,
@@ -60,8 +180,8 @@ export function createSubtitleSelection(deps: {
 		subtitleOffset: deps.initialOffset(),
 	});
 	const natural: CueTimings = new WeakMap();
+	let activeAddonSub: { key: string; label: string } | null = null;
 
-	// Cues land late (a `<track>` loading, HLS fragments, the remux path), so this re-runs on every timeupdate.
 	function applyOffset() {
 		for (const track of Array.from(deps.video()?.textTracks ?? [])) {
 			if (track.mode === "showing" && track.cues) {
@@ -71,22 +191,27 @@ export function createSubtitleSelection(deps: {
 	}
 
 	async function setCaption(key: string | null) {
-		// Fetch + convert the picked track before switching to it. A failed
-		// fetch (no CORS on the addon host, dead link) leaves the current
-		// caption alone.
-		if (key && !deps.catalog.ready[key]) {
-			state.pendingCaption = key;
-			const ok = await deps.catalog.resolve(key);
-			state.pendingCaption = null;
-			if (!ok) {
-				toast.error(m.player_subtitle_load_failed());
-				return;
-			}
+		if (key && !(await resolveReady(deps.catalog, state, key))) {
+			return;
 		}
-		await tick(); // let the freshly-rendered <track> mount its TextTrack
+		if (isHlsAddonSelection(deps.catalog, deps.hlsSubtitles, key)) {
+			const next = await uploadHlsAddonTrack({
+				key,
+				catalog: deps.catalog,
+				state,
+				upload: deps.setHlsAddonSubtitle,
+			});
+			activeAddonSub = next ?? activeAddonSub;
+			return;
+		}
+		await tick();
 		const video = deps.video();
 		if (!video) {
 			return;
+		}
+		if (activeAddonSub && !key) {
+			activeAddonSub = null;
+			await deps.setHlsAddonSubtitle?.(null);
 		}
 		showOnly(video, key ? deps.catalog.textTrack(key) : null);
 		state.activeCaption = key;
@@ -99,7 +224,6 @@ export function createSubtitleSelection(deps: {
 		deps.onOffset(state.subtitleOffset);
 	}
 
-	// The browser's own menu or hls.js can switch tracks too : follow what shows.
 	$effect(() => {
 		const video = deps.video();
 		if (!video) {
@@ -107,13 +231,13 @@ export function createSubtitleSelection(deps: {
 		}
 		const list = video.textTracks;
 		const onChange = () => {
-			if (state.pendingCaption) {
-				return;
+			if (!state.pendingCaption) {
+				state.activeCaption = activeTrackKey(
+					list,
+					deps.catalog,
+					activeAddonSub,
+				);
 			}
-			const showing = Array.from(list).find(
-				(track) => track.mode === "showing" && isSubtitleKind(track),
-			);
-			state.activeCaption = showing ? deps.catalog.keyOf(showing) : null;
 		};
 		list.addEventListener("change", onChange);
 		video.addEventListener("timeupdate", applyOffset);
@@ -123,10 +247,22 @@ export function createSubtitleSelection(deps: {
 		};
 	});
 
-	/** New source: back to the offset it starts on. */
 	function resetOffset() {
+		activeAddonSub = null;
 		state.subtitleOffset = deps.initialOffset();
 	}
 
-	return { state, setCaption, nudgeSubtitleOffset, resetOffset };
+	return {
+		state,
+		setCaption,
+		nudgeSubtitleOffset,
+		resetOffset,
+		reassert: () =>
+			reassertTrackShowing(
+				deps.video(),
+				deps.catalog,
+				state.activeCaption,
+				activeAddonSub,
+			),
+	};
 }

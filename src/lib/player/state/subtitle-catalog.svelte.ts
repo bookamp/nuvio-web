@@ -15,7 +15,10 @@ interface EmbeddedTrack {
 }
 
 // Text tracks the stream carries itself (HLS renditions, a file's own, the remux path's), keyed per TextTrack.
-function createEmbeddedTracks(video: () => HTMLVideoElement | null) {
+function createEmbeddedTracks(
+	video: () => HTMLVideoElement | null,
+	ignoreLabel?: (label: string) => boolean,
+) {
 	const embeddedKeys = new WeakMap<TextTrack, string>();
 	// A previous source's tracks: the `<video>` is kept across sources, and a
 	// track made with `addTextTrack` can never be removed from it. One picked
@@ -67,6 +70,7 @@ function createEmbeddedTracks(video: () => HTMLVideoElement | null) {
 					(track) =>
 						isSubtitleKind(track) &&
 						!ours.has(track) &&
+						!ignoreLabel?.(track.label) &&
 						!(retired.has(track) && track.mode === "disabled"),
 				)
 				.map(embeddedEntry);
@@ -118,6 +122,7 @@ function createEmbeddedTracks(video: () => HTMLVideoElement | null) {
 export function createSubtitleCatalog(deps: {
 	tracks: () => SubtitleTrack[];
 	video: () => HTMLVideoElement | null;
+	ignoreEmbeddedLabel?: (label: string) => boolean;
 }) {
 	const addonOptions = $derived(
 		deps.tracks().map((track, index) => ({
@@ -131,7 +136,7 @@ export function createSubtitleCatalog(deps: {
 	// demand : never proxied through the server.
 	const subs = createSubtitleTracks(() => addonOptions);
 
-	const embedded = createEmbeddedTracks(deps.video);
+	const embedded = createEmbeddedTracks(deps.video, deps.ignoreEmbeddedLabel);
 
 	const options = $derived([
 		...embedded.list.map((entry) => entry.option),
@@ -165,6 +170,9 @@ export function createSubtitleCatalog(deps: {
 		},
 		get ready() {
 			return subs.ready;
+		},
+		get vttText() {
+			return subs.vttText;
 		},
 		get failed() {
 			return subs.failed;
