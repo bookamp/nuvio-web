@@ -26,6 +26,7 @@ import {
 	buildFfmpegArgs,
 	buildProbeInfo,
 	formatFfmpegHeaders,
+	hevcCodecString,
 	openTranscodeStream,
 	probeFfmpegBinaries,
 	resolveServerTranscodeEnabled,
@@ -57,6 +58,14 @@ describe("avcCodecString", () => {
 		expect(avcCodecString("Baseline", 30)).toBe("avc1.42c01e");
 		expect(avcCodecString("Constrained Baseline", 30)).toBe("avc1.42e01e");
 		expect(avcCodecString(undefined, undefined)).toBe("avc1.640028");
+	});
+});
+
+describe("hevcCodecString", () => {
+	it("maps HEVC profile and level to an hvc1 codec string", () => {
+		expect(hevcCodecString("Main 10", 153)).toBe("hvc1.2.4.L153.B0");
+		expect(hevcCodecString("Main", 120)).toBe("hvc1.1.6.L120.B0");
+		expect(hevcCodecString(undefined, undefined)).toBe("hvc1.1.6.L120.B0");
 	});
 });
 
@@ -162,6 +171,33 @@ describe("buildProbeInfo", () => {
 		expect(info?.canCopyVideo).toBe(false);
 		expect(info?.mime).toBe('video/mp4; codecs="avc1.640029"');
 	});
+
+	it("copies 10-bit HEVC when forceVideoTranscode is false and transcodes when forced", () => {
+		const probe = {
+			format: { duration: "8744.4" },
+			streams: [
+				{
+					index: 0,
+					codec_type: "video",
+					codec_name: "hevc",
+					profile: "Main 10",
+					level: 153,
+					pix_fmt: "yuv420p10le",
+				},
+				{ index: 1, codec_type: "audio", codec_name: "eac3", channels: 6 },
+			],
+		};
+		const copied = buildProbeInfo(probe);
+		expect(copied?.canCopyVideo).toBe(true);
+		expect(copied?.videoCodec).toBe("hvc1.2.4.L153.B0");
+		expect(copied?.mime).toBe(
+			'video/mp4; codecs="hvc1.2.4.L153.B0, mp4a.40.2"',
+		);
+
+		const forced = buildProbeInfo(probe, { forceVideoTranscode: true });
+		expect(forced?.canCopyVideo).toBe(false);
+		expect(forced?.videoCodec).toBe("avc1.640029");
+	});
 });
 
 describe("buildFfmpegArgs", () => {
@@ -199,6 +235,65 @@ describe("buildFfmpegArgs", () => {
 		expect(args).toContain("-c:a");
 		expect(args).toContain("aac");
 		expect(args).toContain("frag_keyframe+empty_moov+default_base_moof");
+	});
+
+	it("adds -tag:v hvc1 when copying HEVC and caps libx264 transcodes at 1080p", () => {
+		const hevcInfo = buildProbeInfo({
+			format: { duration: "100" },
+			streams: [
+				{
+					index: 0,
+					codec_type: "video",
+					codec_name: "hevc",
+					profile: "Main 10",
+					level: 153,
+					pix_fmt: "yuv420p10le",
+				},
+			],
+		});
+		if (!hevcInfo) {
+			throw new Error("expected HEVC info");
+		}
+		const copyArgs = buildFfmpegArgs({
+			url: "https://example.test/4k.mkv",
+			info: hevcInfo,
+			audioIndex: 0,
+			start: 0,
+		});
+		expect(copyArgs).toContain("-c:v");
+		expect(copyArgs).toContain("copy");
+		expect(copyArgs).toContain("-tag:v");
+		expect(copyArgs).toContain("hvc1");
+
+		const x264Info = buildProbeInfo(
+			{
+				format: { duration: "100" },
+				streams: [
+					{
+						index: 0,
+						codec_type: "video",
+						codec_name: "hevc",
+						profile: "Main 10",
+						level: 153,
+						pix_fmt: "yuv420p10le",
+					},
+				],
+			},
+			{ forceVideoTranscode: true },
+		);
+		if (!x264Info) {
+			throw new Error("expected x264 info");
+		}
+		const transcodeArgs = buildFfmpegArgs({
+			url: "https://example.test/4k.mkv",
+			info: x264Info,
+			audioIndex: 0,
+			start: 0,
+		});
+		expect(transcodeArgs).toContain("-vf");
+		expect(transcodeArgs).toContain("scale=min(1920\\,iw):-2");
+		expect(transcodeArgs).toContain("-threads");
+		expect(transcodeArgs).toContain("4");
 	});
 });
 
@@ -294,7 +389,7 @@ describe("transcodeStore & openTranscodeStream", () => {
 		streamChild.emit("close", 1);
 		expect(onError).toHaveBeenCalledWith("bad stream");
 		streamChild.stdout.emit("end");
-		expect((await reader.read()).done).toBe(true);
+		await expect(reader.read()).rejects.toThrow("bad stream");
 
 		expect(transcodeStore.delete(session.id, "acct-1")).toBe(true);
 	});
@@ -585,5 +680,40 @@ describe("transcodeStore & openTranscodeStream", () => {
 			}
 			transcodeStore.delete(id, "acct-cap");
 		}
+	});
+
+	it("errors the stream when ffmpeg is killed by a signal after stdout ends", async () => {
+		const session = {
+			id: "s-sigkill",
+			accountKey: "acct-kill",
+			url: "https://media.test/4k.mkv",
+			info: {
+				duration: 100,
+				videoStreamIndex: 0,
+				canCopyVideo: false,
+				videoCodec: "avc1.640029",
+				mime: 'video/mp4; codecs="avc1.640029"',
+				audioTracks: [],
+			},
+			createdAt: Date.now(),
+			lastUsedAt: Date.now(),
+			activeProcesses: new Set(),
+		};
+		const child = fakeChildProcess();
+		childMocks.spawn.mockReturnValueOnce(child);
+		const onError = vi.fn();
+		const stream = openTranscodeStream(session as never, {
+			start: 0,
+			audioIndex: 0,
+			onError,
+		});
+		const reader = stream.getReader();
+		child.stdout.emit("data", Buffer.from("moov-only"));
+		expect((await reader.read()).value).toBeDefined();
+
+		child.stdout.emit("end");
+		child.emit("close", null, "SIGKILL");
+		await expect(reader.read()).rejects.toThrow("SIGKILL");
+		expect(onError).toHaveBeenCalledWith("ffmpeg exited with SIGKILL");
 	});
 });
