@@ -23,7 +23,12 @@ vi.mock("#lib/server/transcode.js", () => ({
 	openTranscodeStream: mocks.openTranscodeStream,
 }));
 
-import { Container, LOGGER, SERVER_TRANSCODE } from "#lib/services/index.js";
+import {
+	Container,
+	DATABASE,
+	LOGGER,
+	SERVER_TRANSCODE,
+} from "#lib/services/index.js";
 import { POST } from "./+server.ts";
 import { DELETE } from "./[id]/+server.ts";
 import { GET } from "./[id]/stream/+server.ts";
@@ -38,9 +43,13 @@ function localsWith(
 		error: vi.fn(),
 		debug: vi.fn(),
 	};
+	const fakeDb = {
+		query: () => ({ get: () => null }),
+	};
 	return {
 		services: new Container("test")
 			.provide(SERVER_TRANSCODE, enabled)
+			.provide(DATABASE, { connect: () => fakeDb } as never)
 			.provide(LOGGER, logger as never),
 		session,
 		logger,
@@ -179,7 +188,9 @@ describe("player transcode endpoints when server transcoding is enabled", () => 
 			mime: "video/mp4",
 			videoCodec: "hevc",
 			canCopyVideo: false,
+			hlsMode: "ts",
 			audioTracks: [{ index: 0, label: "English" }],
+			subtitleTracks: [],
 		});
 
 		const locals = localsWith(true);

@@ -2,11 +2,14 @@ import { invalid } from "@sveltejs/kit";
 import * as v from "valibot";
 import {
 	addToAllowlist,
+	saveHostFfmpegSettings as persistHostFfmpegSettings,
+	readHostFfmpegSettings,
 	removeFromAllowlist,
 	setLocked,
 	setServerTranscodeSetting,
 } from "#lib/admin/admin-data.js";
 import { adminTabSearch } from "#lib/admin/tabs.js";
+import { httpUrlOrNull } from "#lib/core/url.js";
 import { m } from "#lib/i18n/index.js";
 import {
 	type EmailContent,
@@ -15,6 +18,7 @@ import {
 } from "#lib/notifications/email.js";
 import { passwordChange, smtpSettingsSchema } from "#lib/notifications/smtp.js";
 import { requireAdmin } from "#lib/server/guards.js";
+import { probeHostFfmpeg } from "#lib/server/host-ffmpeg.js";
 import { ADMIN_NOTIFICATIONS } from "#lib/services/admin-notifier.service.js";
 import { DATABASE, LOGGER } from "#lib/services/index.js";
 import { MAILER_SERVICE } from "#lib/services/mailer.service.js";
@@ -51,6 +55,43 @@ export const setServerTranscode = form(
 			});
 	},
 );
+
+const hostFfmpegSchema = v.object({
+	enabled: v.optional(v.boolean(), false),
+	url: v.pipe(
+		v.string(),
+		v.trim(),
+		v.check(
+			(val) => Boolean(httpUrlOrNull(val)),
+			() => m.error_download_source_url(),
+		),
+	),
+	_token: v.pipe(v.optional(v.string(), ""), v.maxLength(1024)),
+	clearToken: v.optional(v.boolean(), false),
+});
+
+export const saveHostFfmpeg = form(hostFfmpegSchema, (data) => {
+	const { email, event } = requireAdmin();
+	const services = event.locals.services;
+	persistHostFfmpegSettings(services.get(DATABASE).connect(), {
+		enabled: data.enabled,
+		url: data.url,
+		token: data._token,
+		clearToken: data.clearToken,
+	});
+	services.get(LOGGER).warn("Host FFmpeg settings updated", {
+		by: email,
+		enabled: data.enabled,
+	});
+});
+
+export const testHostFfmpeg = form(v.object({}), async () => {
+	const { event } = requireAdmin();
+	const settings = readHostFfmpegSettings(
+		event.locals.services.get(DATABASE).connect(),
+	);
+	return await probeHostFfmpeg(settings);
+});
 
 export const allowEmail = form(
 	v.object({
