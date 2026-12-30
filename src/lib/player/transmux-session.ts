@@ -25,6 +25,8 @@ import { MkvTextTracks } from "#lib/player/mkv-text-tracks.js";
 import {
 	audioTrackLabel,
 	bufferedAhead,
+	createAttachedMediaSource,
+	resolveMediaSource,
 	type TimeRange,
 	transmuxMime,
 } from "#lib/player/transmux.js";
@@ -146,7 +148,7 @@ export async function prepareTransmux(
 	reason: TransmuxReason,
 	preference: AudioPreference,
 ): Promise<TransmuxSession | null> {
-	if (typeof MediaSource === "undefined") {
+	if (!resolveMediaSource()) {
 		return null;
 	}
 	// A dead link fails at once while probing; a blip mid-film keeps retrying.
@@ -210,6 +212,10 @@ async function planAudio(
 		encoded: EncodedCodec | null;
 	},
 ): Promise<AudioPlan | null> {
+	const mse = resolveMediaSource()?.ctor;
+	if (!mse?.isTypeSupported) {
+		return null;
+	}
 	const codecString = await track.getCodecParameterString();
 	const copyMime = codecString
 		? transmuxMime(context.videoCodec, codecString)
@@ -220,7 +226,7 @@ async function planAudio(
 		track.codec &&
 		context.copyable.includes(track.codec) &&
 		copyMime &&
-		MediaSource.isTypeSupported(copyMime)
+		mse.isTypeSupported(copyMime)
 	) {
 		return { track, mime: copyMime, copy: true, native: true };
 	}
@@ -231,7 +237,7 @@ async function planAudio(
 		context.videoCodec,
 		ENCODED_CODEC_STRING[context.encoded],
 	);
-	return MediaSource.isTypeSupported(mime)
+	return mse.isTypeSupported(mime)
 		? { track, mime, copy: false, native: decodesNatively(codecString) }
 		: null;
 }
@@ -356,8 +362,8 @@ export class TransmuxSession {
 		startAt: number,
 		onFatal: (message: string) => void,
 	): () => void {
-		const mediaSource = new MediaSource();
-		const objectUrl = URL.createObjectURL(mediaSource);
+		const { mediaSource, objectUrl, cleanupRemotePlayback } =
+			createAttachedMediaSource(el);
 		const onSeeking = () => {
 			if (el.currentTime !== this.#pendingTarget && ahead(el) === 0) {
 				void this.#restart(el.currentTime);
@@ -389,6 +395,7 @@ export class TransmuxSession {
 			URL.revokeObjectURL(objectUrl);
 			el.removeAttribute("src");
 			el.load();
+			cleanupRemotePlayback();
 		};
 	}
 

@@ -40,8 +40,18 @@ describe("browserCanPlayCodec", () => {
 		expect(browserCanPlayCodec("HEVC")).toBe("unsupported");
 	});
 
+	it("falls back to ManagedMediaSource.isTypeSupported when MediaSource is absent", () => {
+		vi.stubGlobal("MediaSource", undefined);
+		vi.stubGlobal("ManagedMediaSource", {
+			isTypeSupported: (type: string) => type.includes("hvc1"),
+		});
+		expect(browserCanPlayCodec("HEVC")).toBe("supported");
+		expect(browserCanPlayCodec("AV1")).toBe("unsupported");
+	});
+
 	it("is unknown when neither probe API exists", () => {
 		vi.stubGlobal("MediaSource", undefined);
+		vi.stubGlobal("ManagedMediaSource", undefined);
 		vi.stubGlobal("document", undefined);
 		expect(browserCanPlayCodec("HEVC")).toBe("unknown");
 	});

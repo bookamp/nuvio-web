@@ -48,3 +48,60 @@ export function audioTrackLabel(
 		? track.languageCode
 		: fallback;
 }
+
+export interface MediaSourceConstructor {
+	new (): MediaSource;
+	isTypeSupported?: (type: string) => boolean;
+}
+
+/**
+ * Returns the browser's MSE constructor (`MediaSource` on desktop/Android/iPadOS,
+ * or iOS 17.1+ WebKit's `ManagedMediaSource` on iPhone) along with whether
+ * attaching it requires `disableRemotePlayback = true`.
+ */
+export function resolveMediaSource(): {
+	ctor: MediaSourceConstructor;
+	managed: boolean;
+} | null {
+	const globals = globalThis as {
+		MediaSource?: MediaSourceConstructor;
+		ManagedMediaSource?: MediaSourceConstructor;
+	};
+	if (globals.MediaSource) {
+		return { ctor: globals.MediaSource, managed: false };
+	}
+	if (globals.ManagedMediaSource) {
+		return { ctor: globals.ManagedMediaSource, managed: true };
+	}
+	return null;
+}
+
+/**
+ * Creates a `MediaSource` (or `ManagedMediaSource` on iOS WebKit) object URL
+ * and sets `disableRemotePlayback = true` when WebKit requires it.
+ */
+export function createAttachedMediaSource(el: HTMLVideoElement): {
+	mediaSource: MediaSource;
+	objectUrl: string;
+	cleanupRemotePlayback: () => void;
+} {
+	const resolved = resolveMediaSource();
+	if (!resolved) {
+		throw new Error("MediaSource is not available in this browser");
+	}
+	const previousDisableRemotePlayback = el.disableRemotePlayback;
+	if (resolved.managed) {
+		el.disableRemotePlayback = true;
+	}
+	const mediaSource = new resolved.ctor();
+	const objectUrl = URL.createObjectURL(mediaSource);
+	return {
+		mediaSource,
+		objectUrl,
+		cleanupRemotePlayback: () => {
+			if (resolved.managed) {
+				el.disableRemotePlayback = previousDisableRemotePlayback;
+			}
+		},
+	};
+}

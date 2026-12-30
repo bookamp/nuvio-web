@@ -1,7 +1,12 @@
 import { m } from "#lib/i18n/index.js";
 import { preferredTrackIndex } from "#lib/player/audio-language.js";
 import type { AudioTrackOption } from "#lib/player/media.js";
-import { bufferedAhead, type TimeRange } from "#lib/player/transmux.js";
+import {
+	bufferedAhead,
+	createAttachedMediaSource,
+	resolveMediaSource,
+	type TimeRange,
+} from "#lib/player/transmux.js";
 import type { AudioPreference } from "#lib/player/transmux-session.js";
 
 const AHEAD_SECONDS = 30;
@@ -110,11 +115,15 @@ async function probeSupported(
 	src: string,
 	options: ServerTranscodeOptions,
 ): Promise<ProbeResponse | null> {
+	const mse = resolveMediaSource()?.ctor;
+	if (!mse?.isTypeSupported) {
+		return null;
+	}
 	const first = await requestProbe(src, options);
 	if (!first) {
 		return null;
 	}
-	if (MediaSource.isTypeSupported(first.mime)) {
+	if (mse.isTypeSupported(first.mime)) {
 		return first;
 	}
 	deleteServerSession(first.sessionId);
@@ -125,7 +134,7 @@ async function probeSupported(
 		...options,
 		forceVideoTranscode: true,
 	});
-	if (retried && MediaSource.isTypeSupported(retried.mime)) {
+	if (retried && mse.isTypeSupported(retried.mime)) {
 		return retried;
 	}
 	if (retried) {
@@ -145,8 +154,10 @@ export async function prepareServerTranscode(
 	options: ServerTranscodeOptions = {},
 ): Promise<ServerTranscodeSession | null> {
 	if (
-		typeof MediaSource === "undefined" ||
-		!(src.startsWith("http://") || src.startsWith("https://"))
+		!(
+			resolveMediaSource() &&
+			(src.startsWith("http://") || src.startsWith("https://"))
+		)
 	) {
 		return null;
 	}
@@ -203,8 +214,8 @@ export class ServerTranscodeSession {
 		startAt: number,
 		onFatal: (message: string) => void,
 	): () => void {
-		const mediaSource = new MediaSource();
-		const objectUrl = URL.createObjectURL(mediaSource);
+		const { mediaSource, objectUrl, cleanupRemotePlayback } =
+			createAttachedMediaSource(el);
 		const onSeeking = () => {
 			if (el.currentTime !== this.#pendingTarget && ahead(el) === 0) {
 				void this.#restart(el.currentTime);
@@ -241,6 +252,7 @@ export class ServerTranscodeSession {
 			URL.revokeObjectURL(objectUrl);
 			el.removeAttribute("src");
 			el.load();
+			cleanupRemotePlayback();
 		};
 	}
 
