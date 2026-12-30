@@ -200,11 +200,15 @@ export const updateProfile = form(
 				if (profile.profile_index !== profileId) {
 					return toInput(profile);
 				}
+				const changedAvatar = Boolean(
+					avatarId && avatarId !== target.avatar_id,
+				);
 				return {
 					...toInput(profile),
 					name,
 					avatar_color_hex: colorHex,
 					avatar_id: avatarId ? avatarId : profile.avatar_id,
+					...(changedAvatar ? { avatar_url: null } : {}),
 					uses_primary_addons: nextUsesPrimary,
 				};
 			}),

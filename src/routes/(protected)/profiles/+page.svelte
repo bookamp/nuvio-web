@@ -26,6 +26,7 @@
 		selectProfile,
 		updateProfile,
 	} from "../profiles.remote.ts";
+	import AvatarPicker from "./avatar-picker.svelte";
 	import ProfilePinSection from "./profile-pin-section.svelte";
 
 	pageTitle.set(m.profiles_title());
@@ -311,22 +312,10 @@
 
 				<Field.Field>
 					<Field.FieldLabel>{m.profiles_avatar()}</Field.FieldLabel>
-					<div class="flex max-h-40 flex-wrap gap-2 overflow-y-auto p-1">
-						{#each data.avatarCatalog ?? [] as avatar (avatar.id)}
-							<button
-								type="button"
-								title={avatar.name}
-								onclick={() => (selectedAvatarId = avatar.id)}
-								class={cn(
-									"size-12 overflow-hidden rounded-md ring-offset-2 ring-offset-background",
-									selectedAvatarId === avatar.id && "ring-2 ring-ring",
-								)}
-								style={`background-color: ${avatar.bgColor ?? "var(--muted)"}`}
-							>
-								<img src={avatar.url} alt={avatar.name} loading="lazy" class="size-full object-cover" />
-							</button>
-						{/each}
-					</div>
+					<AvatarPicker
+						avatars={data.avatarCatalog ?? []}
+						bind:selectedId={selectedAvatarId}
+					/>
 					<input {...createProfile.fields.avatarId.as("hidden", selectedAvatarId ?? "")} />
 				</Field.Field>
 
@@ -405,22 +394,10 @@
 
 							<Field.Field>
 								<Field.FieldLabel>{m.profiles_avatar()}</Field.FieldLabel>
-								<div class="flex max-h-40 flex-wrap gap-2 overflow-y-auto p-1">
-							{#each data.avatarCatalog ?? [] as avatar (avatar.id)}
-								<button
-									type="button"
-									title={avatar.name}
-									onclick={() => (editAvatarId = avatar.id)}
-									class={cn(
-										"size-12 overflow-hidden rounded-md ring-offset-2 ring-offset-background",
-										editAvatarId === avatar.id && "ring-2 ring-ring",
-									)}
-									style={`background-color: ${avatar.bgColor ?? "var(--muted)"}`}
-								>
-									<img src={avatar.url} alt={avatar.name} loading="lazy" class="size-full object-cover" />
-								</button>
-							{/each}
-						</div>
+								<AvatarPicker
+									avatars={data.avatarCatalog ?? []}
+									bind:selectedId={editAvatarId}
+								/>
 						<input
 							{...updateProfile.fields.avatarId.as("hidden", editAvatarId ?? "")}
 						/>

@@ -969,7 +969,7 @@ describe("blobs", () => {
 describe("avatars, overview, health", () => {
 	it("lists avatars without a session and serves each one", async () => {
 		const avatars = await setup.client().listAvatars();
-		expect(avatars.length).toBeGreaterThanOrEqual(8);
+		expect(avatars.length).toBe(52);
 		expect(avatars[0]).toEqual({
 			id: expect.any(String),
 			display_name: expect.any(String),
@@ -985,11 +985,20 @@ describe("avatars, overview, health", () => {
 				client.avatarUrl(avatar.storage_path),
 			);
 			expect(response.status).toBe(200);
-			expect(response.headers.get("content-type")).toBe("image/svg+xml");
-			expect(await response.text()).toMatch(/^<svg /);
+			if (avatar.storage_path.endsWith(".svg")) {
+				expect(response.headers.get("content-type")).toBe("image/svg+xml");
+				expect(await response.text()).toMatch(/^<svg /);
+			} else {
+				expect(response.headers.get("content-type")).toBe("image/png");
+				const bytes = new Uint8Array(await response.arrayBuffer());
+				expect([...bytes.slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+			}
 		}
 		expect(
 			(await setup.backend.fetch(client.avatarUrl("nope.svg"))).status,
+		).toBe(404);
+		expect(
+			(await setup.backend.fetch(client.avatarUrl("../package.json"))).status,
 		).toBe(404);
 	});
 

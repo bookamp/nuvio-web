@@ -30,6 +30,7 @@ import {
 	writeOpenApi,
 } from "./build-nuvio-spec.ts";
 import { renderOpenApi } from "./nuvio-spec/index.ts";
+import { checkOrSyncAvatars } from "./sync-nuvio-avatars.ts";
 
 const SPEC_URL = "https://nuvio.tv/docs/nuvio-public-api.md";
 
@@ -89,6 +90,7 @@ if (shouldUpdate) {
 	for (const warning of warnings) {
 		console.warn(`  note: ${warning}`);
 	}
+	await checkOrSyncAvatars(true);
 	process.exit(0);
 }
 
@@ -127,8 +129,9 @@ if (remote !== snapshot) {
 		console.log(`::notice title=Nuvio spec reworded::${message}`);
 	}
 	process.stdout.write(unifiedDiff(snapshot, remote, ["snapshot", "remote"]));
-	process.exit(0);
+} else {
+	console.log(`Nuvio API spec unchanged (version ${specVersion(remote)}).`);
 }
 
-console.log(`Nuvio API spec unchanged (version ${specVersion(remote)}).`);
-process.exit(0);
+const avatarsOk = await checkOrSyncAvatars(false);
+process.exit(avatarsOk ? 0 : 1);

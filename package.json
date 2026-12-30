@@ -17,6 +17,7 @@
 		"type-check": "bun run i18n && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./src/service-worker/tsconfig.json",
 		"nuvio:check": "bun run scripts/check-nuvio-spec.ts",
 		"nuvio:check:accept": "bun run scripts/check-nuvio-spec.ts --update",
+		"nuvio:avatars:sync": "bun run scripts/sync-nuvio-avatars.ts --update",
 		"nuvio:spec": "bun run scripts/build-nuvio-spec.ts",
 		"nuvio:spec:check": "bun run scripts/build-nuvio-spec.ts --check",
 		"test:unit": "vitest run",
