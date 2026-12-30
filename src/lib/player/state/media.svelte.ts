@@ -2,6 +2,7 @@ import type Hls from "hls.js";
 import { untrack } from "svelte";
 import { m } from "#lib/i18n/index.js";
 import { preferredTrackIndex } from "#lib/player/audio-language.js";
+import { browserCanOpenContainer } from "#lib/player/codec-support.js";
 import {
 	type AudioTrackOption,
 	attachNativeAudioTracks,
@@ -152,6 +153,7 @@ export async function openFixSession(
 		audioRisky: boolean;
 		serverTranscodeEnabled: boolean;
 		videoBlocked: boolean;
+		containerBlocked?: boolean;
 		headers?: Record<string, string>;
 		prepareInBrowser?: typeof import("#lib/player/transmux-session.js").prepareTransmux;
 		prepareOnServer?: typeof import("#lib/player/server-transcode-session.js").prepareServerTranscode;
@@ -171,7 +173,12 @@ export async function openFixSession(
 	if (!options.serverTranscodeEnabled) {
 		return null;
 	}
-	if (reason === "probe" && !options.audioRisky && !options.videoBlocked) {
+	if (
+		reason === "probe" &&
+		!options.audioRisky &&
+		!options.videoBlocked &&
+		!options.containerBlocked
+	) {
 		return null;
 	}
 	const serverOpts = {
@@ -189,6 +196,18 @@ export async function openFixSession(
 	).catch(() => null);
 }
 
+function skipNativeAttachment(
+	deps: Pick<MediaDeps, "serverTranscodeEnabled" | "videoCodecBlocked">,
+	src: string,
+	containerBlocked: boolean,
+): boolean {
+	return (
+		Boolean(deps.serverTranscodeEnabled?.()) &&
+		(Boolean(deps.videoCodecBlocked?.()) || containerBlocked) &&
+		!src.toLowerCase().includes(".m3u8")
+	);
+}
+
 /**
  * Owns the swap to the transmux pipeline : `request()` probes the source and,
  * when it can be fixed, publishes the session `active` hands to the attach
@@ -199,6 +218,7 @@ function createSourceFix(
 		MediaDeps,
 		| "src"
 		| "video"
+		| "onFatal"
 		| "audioPreference"
 		| "audioRisky"
 		| "serverTranscodeEnabled"
@@ -216,14 +236,24 @@ function createSourceFix(
 
 	async function probe(src: string, el: HTMLVideoElement, reason: FixReason) {
 		const serverTranscodeEnabled = Boolean(deps.serverTranscodeEnabled?.());
+		const videoBlocked =
+			serverTranscodeEnabled && Boolean(deps.videoCodecBlocked?.());
+		const containerBlocked = browserCanOpenContainer(src) === "unsupported";
 		const session = await openFixSession(src, reason, deps.audioPreference(), {
 			audioRisky: Boolean(deps.audioRisky?.()),
 			serverTranscodeEnabled,
-			videoBlocked:
-				serverTranscodeEnabled && Boolean(deps.videoCodecBlocked?.()),
+			videoBlocked,
+			containerBlocked,
 			headers: deps.requestHeaders?.(),
 		});
 		if (!session) {
+			if (
+				deps.src() === src &&
+				deps.video() === el &&
+				skipNativeAttachment(deps, src, containerBlocked)
+			) {
+				deps.onFatal(m.player_error_unsupported());
+			}
 			return false;
 		}
 		if (deps.src() !== src || deps.video() !== el) {
@@ -363,11 +393,8 @@ export function createPlayerMedia(deps: MediaDeps) {
 			audioTracks = [];
 			activeAudioTrack = -1;
 			preferenceApplied = false;
-			if (
-				deps.serverTranscodeEnabled?.() &&
-				deps.videoCodecBlocked?.() &&
-				!src.toLowerCase().includes(".m3u8")
-			) {
+			const containerBlocked = browserCanOpenContainer(src) === "unsupported";
+			if (skipNativeAttachment(deps, src, containerBlocked)) {
 				return;
 			}
 			return src.toLowerCase().includes(".m3u8")

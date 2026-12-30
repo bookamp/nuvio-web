@@ -1,6 +1,90 @@
 import { m } from "#lib/i18n/index.js";
 import type { PlayerTransportState } from "./transport-state.svelte.ts";
 
+// WebKit stalls silently on unsupported containers (e.g. Matroska) instead of
+// firing `MEDIA_ERR_SRC_NOT_SUPPORTED`; rescue a direct source that stays at
+// `HAVE_NOTHING` without metadata or error.
+const NATIVE_STALL_TIMEOUT_MS = 10_000;
+
+export function shouldRecoverStalledNativeLoad(input: {
+	src: string;
+	loading: boolean;
+	elementSrc: string | null;
+	readyState: number;
+	haveMetadata?: number;
+}): boolean {
+	const haveMetadata = input.haveMetadata ?? 1;
+	return Boolean(
+		input.src &&
+			input.loading &&
+			!input.src.toLowerCase().includes(".m3u8") &&
+			input.elementSrc &&
+			!input.elementSrc.startsWith("blob:") &&
+			input.readyState < haveMetadata,
+	);
+}
+
+function watchNativeStall(deps: {
+	video: () => HTMLVideoElement | null;
+	src: () => string;
+	loading: () => boolean;
+	tryRemux: () => Promise<boolean>;
+}) {
+	$effect(() => {
+		const video = deps.video();
+		const src = deps.src();
+		if (
+			!(video && src && deps.loading()) ||
+			src.toLowerCase().includes(".m3u8")
+		) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			if (
+				deps.src() === src &&
+				shouldRecoverStalledNativeLoad({
+					src,
+					loading: deps.loading(),
+					elementSrc: video.getAttribute("src") ?? video.src,
+					readyState: video.readyState,
+					haveMetadata: HTMLMediaElement.HAVE_METADATA,
+				})
+			) {
+				void deps.tryRemux();
+			}
+		}, NATIVE_STALL_TIMEOUT_MS);
+		return () => clearTimeout(timer);
+	});
+}
+
+function handleUnsupportedSource(
+	deps: {
+		state: PlayerTransportState;
+		src: () => string;
+		tryRemux: () => Promise<boolean>;
+		onFatal: (message: string) => void;
+	},
+	src: string,
+) {
+	void deps.tryRemux().then((fixed) => {
+		if (!fixed && deps.src() === src) {
+			deps.onFatal(m.player_error_unsupported());
+			deps.state.loading = false;
+		}
+	});
+}
+
+function reloadFromLastPosition(
+	video: HTMLVideoElement,
+	state: PlayerTransportState,
+) {
+	const resumeAt = state.currentTime;
+	state.loading = true;
+	video.load();
+	video.currentTime = resumeAt;
+	void video.play().catch(() => undefined);
+}
+
 /**
  * The `<video>` element's load lifecycle: seeking to a saved `startTime` on
  * first metadata (or when it arrives later), the buffering flag, and the one-silent-reload-then-fatal
@@ -63,6 +147,13 @@ export function createPlayerLoadLifecycle(deps: {
 		}
 	});
 
+	watchNativeStall({
+		video: deps.video,
+		src: deps.src,
+		loading: () => deps.state.loading,
+		tryRemux: deps.tryRemux,
+	});
+
 	function onWaiting() {
 		deps.state.loading = true;
 	}
@@ -79,13 +170,7 @@ export function createPlayerLoadLifecycle(deps: {
 		// `SRC_NOT_SUPPORTED` (4) means the container/codec can't be played at
 		// all : no point retrying, but a refused container can be re-muxed.
 		if (!mediaError || code === mediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
-			const src = deps.src();
-			void deps.tryRemux().then((fixed) => {
-				if (!fixed && deps.src() === src) {
-					deps.onFatal(m.player_error_unsupported());
-					deps.state.loading = false;
-				}
-			});
+			handleUnsupportedSource(deps, deps.src());
 			return;
 		}
 
@@ -93,11 +178,7 @@ export function createPlayerLoadLifecycle(deps: {
 		// hiccup): try one silent reload from the last position before giving up.
 		if (!recoveryAttempted && video) {
 			recoveryAttempted = true;
-			const resumeAt = deps.state.currentTime;
-			deps.state.loading = true;
-			video.load();
-			video.currentTime = resumeAt;
-			void video.play().catch(() => undefined);
+			reloadFromLastPosition(video, deps.state);
 			return;
 		}
 

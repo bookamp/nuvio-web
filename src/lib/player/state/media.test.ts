@@ -103,4 +103,56 @@ describe("openFixSession server transcode opt-in gate", () => {
 			},
 		);
 	});
+
+	it("falls back to server transcode on probe when container is unsupported even without audio/video codec flags", async () => {
+		const serverSession = {
+			audioTracks: [],
+			activeAudioTrack: 0,
+			selectAudioTrack: vi.fn(),
+			attach: vi.fn(() => () => {}),
+			dispose: vi.fn(),
+		};
+		const prepareInBrowser = vi.fn(async () => null);
+		const prepareOnServer = vi.fn(async () => serverSession as never);
+
+		const skipped = await openFixSession(
+			"https://example.test/movie.mp4",
+			"probe",
+			PREF,
+			{
+				audioRisky: false,
+				serverTranscodeEnabled: true,
+				videoBlocked: false,
+				containerBlocked: false,
+				prepareInBrowser,
+				prepareOnServer,
+			},
+		);
+		expect(skipped).toBeNull();
+		expect(prepareOnServer).not.toHaveBeenCalled();
+
+		const rescued = await openFixSession(
+			"https://example.test/movie.mkv",
+			"probe",
+			PREF,
+			{
+				audioRisky: false,
+				serverTranscodeEnabled: true,
+				videoBlocked: false,
+				containerBlocked: true,
+				prepareInBrowser,
+				prepareOnServer,
+			},
+		);
+		expect(rescued).toBe(serverSession);
+		expect(prepareOnServer).toHaveBeenCalledWith(
+			"https://example.test/movie.mkv",
+			PREF,
+			{
+				headers: undefined,
+				forceVideoTranscode: false,
+				forceAudioTranscode: false,
+			},
+		);
+	});
 });
