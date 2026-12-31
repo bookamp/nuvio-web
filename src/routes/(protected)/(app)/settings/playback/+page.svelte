@@ -302,7 +302,14 @@
       <SettingsRow
         label={m.settings_custom_stream_format()}
         labelId="custom-stream-format-label"
-        hint={m.settings_custom_stream_format_hint()}
+        hint={m.settings_custom_stream_format_hint({
+          provider: "{provider}",
+          scraper: "{scraper}",
+          quality: "{quality}",
+          videoCodec: "{videoCodec}",
+          audioCodec: "{audioCodec}",
+          size: "{size}",
+        })}
       >
         <div class="flex flex-col gap-2">
           <textarea

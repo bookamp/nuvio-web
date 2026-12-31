@@ -151,7 +151,7 @@ function isHlsAddonSelection(
 		return false;
 	}
 	const option = catalog.options.find((entry) => entry.key === key);
-	return Boolean(option && !option.embedded);
+	return Boolean(option && !("embedded" in option && option.embedded));
 }
 
 /**
@@ -194,7 +194,7 @@ export function createSubtitleSelection(deps: {
 		if (key && !(await resolveReady(deps.catalog, state, key))) {
 			return;
 		}
-		if (isHlsAddonSelection(deps.catalog, deps.hlsSubtitles, key)) {
+		if (key && isHlsAddonSelection(deps.catalog, deps.hlsSubtitles, key)) {
 			const next = await uploadHlsAddonTrack({
 				key,
 				catalog: deps.catalog,

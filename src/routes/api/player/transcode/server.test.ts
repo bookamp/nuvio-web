@@ -5,7 +5,12 @@ const mocks = vi.hoisted(() => ({
 	delete: vi.fn(),
 	get: vi.fn(),
 	openTranscodeStream: vi.fn(),
-	prewarmHlsSession: vi.fn(async () => "ts"),
+	prewarmHlsSession: vi.fn(
+		async (
+			_session: unknown,
+			_opts?: { onStart?: (info: Record<string, unknown>) => void },
+		) => "ts",
+	),
 	resolveHlsMode: vi.fn(() => "ts"),
 }));
 

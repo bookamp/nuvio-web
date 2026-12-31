@@ -83,7 +83,16 @@ describe("GET /api/player/transcode/[id]/playlist.m3u8", () => {
 	});
 
 	it("builds and logs master playlist with valid and fallback parameters", async () => {
-		const session = {
+		const session: {
+			id: string;
+			initialStartAt: number;
+			hlsMode?: string;
+			info: {
+				videoCodec: string;
+				subtitleTracks: Array<{ id: number; label: string }>;
+			};
+			addonSubtitles: Map<string, { id: string; key: string; label: string }>;
+		} = {
 			id: "s1",
 			initialStartAt: 12,
 			info: {
@@ -97,7 +106,7 @@ describe("GET /api/player/transcode/[id]/playlist.m3u8", () => {
 		mocks.buildHlsMasterPlaylist.mockReturnValueOnce("#EXTM3U\nmaster");
 
 		const locals = makeLocals(true);
-		const res = GET({
+		const res = await GET({
 			params: { id: "s1" },
 			url: new URL(
 				"http://localhost/api/player/transcode/s1/playlist.m3u8?audio=2&sub=addon-0&start=40&mode=ts",
@@ -128,7 +137,7 @@ describe("GET /api/player/transcode/[id]/playlist.m3u8", () => {
 		});
 		mocks.resolveHlsMode.mockReturnValueOnce("fmp4");
 		mocks.buildHlsMasterPlaylist.mockReturnValueOnce("#EXTM3U\ndefault");
-		const res2 = GET({
+		const res2 = await GET({
 			params: { id: "s2" },
 			url: new URL(
 				"http://localhost/api/player/transcode/s2/playlist.m3u8?audio=-1",

@@ -8,7 +8,7 @@ import {
 	readHlsFmp4Segment,
 	readHlsSegment,
 } from "#lib/server/transcode-hls.js";
-import { LOGGER, SERVER_TRANSCODE } from "#lib/services/index.js";
+import { LOGGER, type Logger, SERVER_TRANSCODE } from "#lib/services/index.js";
 import type { RequestHandler } from "./$types";
 
 type ParsedSegment =
@@ -54,7 +54,7 @@ function loadSegmentData(input: {
 	parsed: ParsedSegment;
 	audioIndex: number;
 	signal: AbortSignal;
-	logger: ReturnType<App.Locals["services"]["get"]>;
+	logger: Logger;
 }): Promise<Buffer> {
 	if (input.parsed.kind === "fmp4") {
 		const filename = input.parsed.filename;

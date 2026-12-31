@@ -102,7 +102,7 @@ describe("GET /api/player/transcode/[id]/sub/[track]", () => {
 
 		mocks.get.mockReturnValueOnce(session);
 		mocks.buildHlsSubtitlePlaylist.mockReturnValueOnce("#EXTM3U\naddon");
-		const addonRes = GET({
+		const addonRes = await GET({
 			params: { id: "s1", track: "addon-0.m3u8" },
 			url: new URL("http://localhost/sub/addon-0.m3u8"),
 			locals: makeLocals(true),
@@ -127,7 +127,7 @@ describe("GET /api/player/transcode/[id]/sub/[track]", () => {
 		mocks.get.mockReturnValueOnce(session);
 		mocks.getActiveHlsMode.mockReturnValueOnce("fmp4");
 		mocks.buildHlsSubtitlePlaylist.mockReturnValueOnce("#EXTM3U\nemb");
-		const embRes = GET({
+		const embRes = await GET({
 			params: { id: "s1", track: "emb-2.m3u8" },
 			url: new URL("http://localhost/sub/emb-2.m3u8?audio=bad"),
 			locals: makeLocals(true),
