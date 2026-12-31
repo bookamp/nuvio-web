@@ -13,7 +13,7 @@ import {
 	HLS_MPEGTS_START_PTS,
 	normalizeHlsWebVtt,
 } from "#lib/server/transcode-hls-subtitles.js";
-import { LOGGER, SERVER_TRANSCODE } from "#lib/services/index.js";
+import { LOGGER, type Logger, SERVER_TRANSCODE } from "#lib/services/index.js";
 import type { RequestHandler } from "./$types";
 
 const VTT_HEADERS = {
@@ -40,7 +40,7 @@ async function serveEmbeddedSubtitle(input: {
 	audioIndex: number;
 	segmentIndex: number;
 	signal: AbortSignal;
-	logger: ReturnType<App.Locals["services"]["get"]>;
+	logger: Logger;
 }): Promise<Response> {
 	try {
 		const vtt = await readHlsEmbeddedSubtitleSegment(input.session, {

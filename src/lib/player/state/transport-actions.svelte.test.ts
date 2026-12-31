@@ -9,6 +9,7 @@ function makeState(): PlayerTransportState {
 		duration: 120,
 		volume: 1,
 		muted: false,
+		rate: 1,
 		fullscreen: false,
 		controlsVisible: true,
 		loading: false,

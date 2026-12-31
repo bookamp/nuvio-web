@@ -717,4 +717,132 @@ describe("transcodeStore & openTranscodeStream", () => {
 		await expect(reader.read()).rejects.toThrow("SIGKILL");
 		expect(onError).toHaveBeenCalledWith("ffmpeg exited with SIGKILL");
 	});
+
+	it("uses host runner in openTranscodeStream and falls back locally on host failure", async () => {
+		const session = {
+			id: "s-host-stream",
+			accountKey: "acct-1",
+			url: "https://media.test/4k.mkv",
+			hostFfmpeg: {
+				enabled: true,
+				url: "http://host.docker.internal:8787",
+				token: "tok",
+			},
+			info: {
+				duration: 100,
+				videoStreamIndex: 0,
+				canCopyVideo: false,
+				videoCodec: "avc1.640029",
+				mime: 'video/mp4; codecs="avc1.640029"',
+				audioTracks: [],
+			},
+			createdAt: Date.now(),
+			lastUsedAt: Date.now(),
+			activeProcesses: new Set(),
+		};
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(
+						new ReadableStream({
+							start(ctrl) {
+								ctrl.enqueue(new Uint8Array([7, 8]));
+								ctrl.close();
+							},
+						}),
+						{ status: 200 },
+					),
+			),
+		);
+		const remoteStream = openTranscodeStream(session as never, {
+			start: 0,
+			audioIndex: 0,
+		});
+		const rReader = remoteStream.getReader();
+		expect((await rReader.read()).value).toEqual(new Uint8Array([7, 8]));
+		expect((await rReader.read()).done).toBe(true);
+		expect(childMocks.spawn).not.toHaveBeenCalled();
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(null, { status: 503 })),
+		);
+		const localFallback = fakeChildProcess();
+		childMocks.spawn.mockReturnValueOnce(localFallback);
+		const fallbackStream = openTranscodeStream(session as never, {
+			start: 0,
+			audioIndex: 0,
+		});
+		const fReader = fallbackStream.getReader();
+		await vi.waitFor(() => expect(childMocks.spawn).toHaveBeenCalledTimes(1));
+		localFallback.stdout.emit("data", Buffer.from("fallback"));
+		localFallback.stdout.emit("end");
+		localFallback.emit("close", 0, null);
+		expect(Buffer.from((await fReader.read()).value ?? []).toString()).toBe(
+			"fallback",
+		);
+		expect((await fReader.read()).done).toBe(true);
+
+		// Cancel before host fallback resolves so runLocal hits early cleaned guard
+		let rejectFetch: (err: Error) => void = () => undefined;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				() =>
+					new Promise<Response>((_res, rej) => {
+						rejectFetch = rej;
+					}),
+			),
+		);
+		const abortCtrl = new AbortController();
+		const earlyAbortStream = openTranscodeStream(session as never, {
+			start: 0,
+			audioIndex: 0,
+			signal: abortCtrl.signal,
+		});
+		abortCtrl.abort();
+		rejectFetch(new Error("aborted"));
+		await earlyAbortStream.cancel();
+
+		// Local spawn error maps to stream failure callback
+		const errChild = fakeChildProcess();
+		childMocks.spawn.mockReturnValueOnce(errChild);
+		const onErr = vi.fn();
+		const localErrStream = openTranscodeStream(
+			{ ...session, hostFfmpeg: undefined } as never,
+			{ start: 0, audioIndex: 0, onError: onErr },
+		);
+		const errReader = localErrStream.getReader();
+		errChild.emit("error", new Error("ENOENT"));
+		await expect(errReader.read()).rejects.toThrow("ENOENT");
+		expect(onErr).toHaveBeenCalledWith("ENOENT");
+
+		// Close before stdout end exercises stdoutEnded=false branch, and post-cancel data triggers catch cleanup
+		const orderChild = fakeChildProcess();
+		childMocks.spawn.mockReturnValueOnce(orderChild);
+		const orderStream = openTranscodeStream(
+			{ ...session, hostFfmpeg: undefined } as never,
+			{ start: 0, audioIndex: 0 },
+		);
+		const oReader = orderStream.getReader();
+		orderChild.stdout.emit("data", Buffer.from("chunk"));
+		orderChild.emit("close", 0, null);
+		orderChild.stdout.emit("end");
+		expect(Buffer.from((await oReader.read()).value ?? []).toString()).toBe(
+			"chunk",
+		);
+		expect((await oReader.read()).done).toBe(true);
+
+		const lateDataChild = fakeChildProcess();
+		childMocks.spawn.mockReturnValueOnce(lateDataChild);
+		const lateStream = openTranscodeStream(
+			{ ...session, hostFfmpeg: undefined } as never,
+			{ start: 0, audioIndex: 0 },
+		);
+		await lateStream.cancel();
+		lateDataChild.stdout.emit("data", Buffer.from("after-cancel"));
+		vi.unstubAllGlobals();
+	});
 });

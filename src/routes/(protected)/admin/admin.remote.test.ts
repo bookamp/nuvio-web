@@ -17,16 +17,19 @@ const { data, logger, admin, mailer, notifier, guard, hostProbe } = vi.hoisted(
 		const data = {
 			setLocked: vi.fn(),
 			setServerTranscodeSetting: vi.fn(),
-			readHostFfmpegSettings: vi.fn(() => ({
+			readHostFfmpegSettings: vi.fn((..._args: unknown[]) => ({
 				enabled: true,
 				url: "http://host.docker.internal:8787",
 				token: "secret",
 			})),
-			saveHostFfmpegSettings: vi.fn(),
+			saveHostFfmpegSettings: vi.fn((..._args: unknown[]) => undefined),
 			addToAllowlist: vi.fn(),
 			removeFromAllowlist: vi.fn(),
 		};
-		const hostProbe = vi.fn(async () => ({ ok: true, videotoolbox: true }));
+		const hostProbe = vi.fn(async (..._args: unknown[]) => ({
+			ok: true,
+			videotoolbox: true,
+		}));
 		const logger = { warn: vi.fn() };
 		const mailer = {
 			save: vi.fn(),
@@ -125,6 +128,8 @@ const markAllNotificationsRead =
 	adminForms.markAllNotificationsRead as unknown as FormHandler;
 const setNotificationEmail =
 	adminForms.setNotificationEmail as unknown as FormHandler;
+const saveHostFfmpeg = adminForms.saveHostFfmpeg as unknown as FormHandler;
+const testHostFfmpeg = adminForms.testHostFfmpeg as unknown as FormHandler;
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -281,14 +286,14 @@ describe("requireAdmin", () => {
 		[
 			"saveHostFfmpeg",
 			() =>
-				adminForms.saveHostFfmpeg({
+				saveHostFfmpeg({
 					enabled: true,
 					url: "http://host.docker.internal:8787",
 					_token: "",
 					clearToken: false,
-				} as never),
+				}),
 		],
-		["testHostFfmpeg", () => adminForms.testHostFfmpeg({} as never)],
+		["testHostFfmpeg", () => testHostFfmpeg({})],
 	];
 
 	it.each(calls)(

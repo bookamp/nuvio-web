@@ -11,14 +11,14 @@ import {
 	readHlsEventPlaylist,
 	resolveHlsMode,
 } from "#lib/server/transcode-hls.js";
-import { LOGGER, SERVER_TRANSCODE } from "#lib/services/index.js";
+import { LOGGER, type Logger, SERVER_TRANSCODE } from "#lib/services/index.js";
 import type { RequestHandler } from "./$types";
 
 async function serveFmp4Playlist(input: {
 	session: TranscodeSessionEntry;
 	audioIndex: number;
 	signal: AbortSignal;
-	logger: ReturnType<App.Locals["services"]["get"]>;
+	logger: Logger;
 }): Promise<string> {
 	try {
 		return await readHlsEventPlaylist(input.session, {

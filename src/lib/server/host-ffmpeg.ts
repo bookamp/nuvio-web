@@ -1,8 +1,7 @@
 import type { HostFfmpegSettings } from "#lib/admin/admin-data.js";
 
 export type HostFfmpegHealth =
-	| { ok: true; videotoolbox: boolean }
-	| { ok: false; error: string };
+	{ ok: true; videotoolbox: boolean } | { ok: false; error: string };
 
 const HEALTH_TIMEOUT_MS = 2500;
 const CONTROL_TIMEOUT_MS = 5000;
