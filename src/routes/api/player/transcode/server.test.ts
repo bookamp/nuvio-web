@@ -284,9 +284,9 @@ describe("player transcode endpoints when server transcoding is enabled", () => 
 		mocks.prewarmHlsSession.mockImplementationOnce(
 			async (
 				_sess: unknown,
-				opts: { onStart?: (info: Record<string, unknown>) => void },
+				opts?: { onStart?: (info: Record<string, unknown>) => void },
 			) => {
-				opts.onStart?.({ mode: "fmp4", startSegment: 0, host: false });
+				opts?.onStart?.({ mode: "fmp4", startSegment: 0, host: false });
 				return "fmp4";
 			},
 		);
