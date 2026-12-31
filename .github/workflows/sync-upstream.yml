@@ -2,11 +2,11 @@ name: sync-upstream
 
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Run merge and tests without pushing to origin'
+        description: "Run merge and tests without pushing to origin"
         required: false
         type: boolean
         default: false
@@ -71,6 +71,7 @@ jobs:
             if ! git merge --no-edit -m "chore(sync): merge upstream zedensix/nuvio-web (${upstream_sha}) [skip ci]" upstream/main; then
               conflicts=$(git diff --name-only --diff-filter=U || true)
               git merge --abort || true
+              # shellcheck disable=SC2016
               printf -v body 'Automatic merge of `zedensix/nuvio-web@%s` into `main` failed due to merge conflicts.\n\nConflicting files:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
                 "$upstream_sha" \
                 "${conflicts:-<unknown>}" \
@@ -82,6 +83,7 @@ jobs:
 
             changed_workflows=$(git diff --name-only origin/main..HEAD | grep '^\.github/workflows/' || true)
             if [ -n "$changed_workflows" ] && [ "$HAS_SYNC_PAT" != "true" ]; then
+              # shellcheck disable=SC2016
               printf -v body 'Upstream `zedensix/nuvio-web@%s` modified GitHub Actions workflow files, which cannot be pushed without `UPSTREAM_SYNC_PAT`.\n\nModified workflow files:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
                 "$upstream_sha" \
                 "$changed_workflows" \
@@ -133,6 +135,7 @@ jobs:
           if [ "${{ steps.sync_main.outputs.merged }}" = "true" ]; then
             if [ "$DRY_RUN" != "true" ]; then
               if ! push_err=$(git push origin main 2>&1); then
+                # shellcheck disable=SC2016
                 printf -v body 'Synced merge commit for `zedensix/nuvio-web@%s` failed to push to `origin/main` (verify `UPSTREAM_SYNC_PAT` has `contents:write` and `workflows:write`).\n\nError:\n```\n%s\n```\n\nRun: %s/actions/runs/%s\n' \
                   "${{ steps.sync_main.outputs.upstream_sha }}" \
                   "$push_err" \

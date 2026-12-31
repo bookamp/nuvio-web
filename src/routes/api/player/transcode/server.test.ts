@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
 	delete: vi.fn(),
 	get: vi.fn(),
 	openTranscodeStream: vi.fn(),
+	prewarmHlsSession: vi.fn(async () => "ts"),
+	resolveHlsMode: vi.fn(() => "ts"),
 }));
 
 vi.mock("@sveltejs/kit", () => ({
@@ -21,6 +23,11 @@ vi.mock("#lib/server/transcode.js", () => ({
 		get: mocks.get,
 	},
 	openTranscodeStream: mocks.openTranscodeStream,
+}));
+
+vi.mock("#lib/server/transcode-hls.js", () => ({
+	prewarmHlsSession: mocks.prewarmHlsSession,
+	resolveHlsMode: mocks.resolveHlsMode,
 }));
 
 import {
@@ -252,5 +259,65 @@ describe("player transcode endpoints when server transcoding is enabled", () => 
 			sessionId: "sess-1",
 			error: "decoder exited",
 		});
+	});
+
+	it("prewarms HLS sessions when preferHls is set and ignores prewarm rejections", async () => {
+		const session = {
+			id: "sess-hls",
+			info: {
+				duration: 240,
+				mime: "video/mp4",
+				videoCodec: "avc1.640029",
+				canCopyVideo: true,
+				audioTracks: [],
+				subtitleTracks: [{ id: 0, label: "English" }],
+			},
+		};
+		const locals = localsWith(true);
+		mocks.create.mockResolvedValueOnce(session);
+		mocks.resolveHlsMode.mockReturnValueOnce("fmp4");
+		mocks.prewarmHlsSession.mockImplementationOnce(
+			async (
+				_sess: unknown,
+				opts: { onStart?: (info: Record<string, unknown>) => void },
+			) => {
+				opts.onStart?.({ mode: "fmp4", startSegment: 0, host: false });
+				return "fmp4";
+			},
+		);
+
+		const res = await POST({
+			request: new Request("http://localhost/api/player/transcode", {
+				method: "POST",
+				body: JSON.stringify({
+					url: "https://example.test/movie.mkv",
+					startAt: 30,
+					preferHls: true,
+				}),
+			}),
+			locals,
+		} as never);
+		expect(await res.json()).toMatchObject({
+			sessionId: "sess-hls",
+			hlsMode: "fmp4",
+		});
+		expect(locals.logger.info).toHaveBeenCalledWith(
+			"hls ffmpeg prewarm started",
+			expect.objectContaining({ sessionId: "sess-hls", mode: "fmp4" }),
+		);
+
+		mocks.create.mockResolvedValueOnce(session);
+		mocks.prewarmHlsSession.mockRejectedValueOnce(new Error("prewarm boom"));
+		const res2 = await POST({
+			request: new Request("http://localhost/api/player/transcode", {
+				method: "POST",
+				body: JSON.stringify({
+					url: "https://example.test/movie.mkv",
+					preferHls: true,
+				}),
+			}),
+			locals: localsWith(true),
+		} as never);
+		expect(await res2.json()).toMatchObject({ sessionId: "sess-hls" });
 	});
 });

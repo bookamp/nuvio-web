@@ -3,6 +3,7 @@ import { buildHlsFfmpegArgs } from "./transcode-hls.ts";
 import {
 	buildHlsMasterPlaylist,
 	buildHlsSubtitlePlaylist,
+	extractProbeSubtitles,
 	HLS_MPEGTS_START_PTS,
 	normalizeHlsWebVtt,
 	sliceWebVttWindow,
@@ -149,5 +150,89 @@ describe("transcode-hls-subtitles", () => {
 		expect(args).toContain("0:9");
 		expect(args).toContain("webvtt");
 		expect(args).toContain("/tmp/hls-sub-test/sub_0.vtt");
+	});
+
+	it("handles missing headers, invalid cues, comments, and extractProbeSubtitles edge cases", () => {
+		const rawBodyOnly = normalizeHlsWebVtt(
+			"00:01.000 --> 00:02.000\nLine\n",
+			0,
+		);
+		expect(rawBodyOnly).toContain(
+			"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:01.000",
+		);
+
+		const strippedHeader = normalizeHlsWebVtt(
+			"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:999,LOCAL:00:00:00.000\n\n00:01.000 --> 00:02.000\nOk\n",
+			0,
+		);
+		expect(strippedHeader).not.toContain("MPEGTS:999");
+
+		const sliced = sliceWebVttWindow(
+			[
+				"WEBVTT",
+				"",
+				"NOTE ignore comment",
+				"",
+				"block without arrow",
+				"",
+				"bad:ts --> 00:02.000",
+				"Bad start",
+				"",
+				"00:00:01.000 --> 00:00:02.000 align:start position:10%",
+				"With settings",
+				"",
+			].join("\n"),
+			0,
+			{ start: 0, end: 4 },
+			0,
+		);
+		expect(sliced).toContain(
+			"00:00:01.000 --> 00:00:02.000 align:start position:10%\nWith settings",
+		);
+		expect(sliced).not.toContain("Bad start");
+
+		const emptySlice = sliceWebVttWindow(
+			"WEBVTT\n\n00:20.000 --> 00:21.000\nLater\n",
+			0,
+			{ start: 0, end: 4 },
+		);
+		expect(emptySlice).toBe(
+			`WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:${HLS_MPEGTS_START_PTS},LOCAL:00:00:00.000\n\n`,
+		);
+
+		const extracted = extractProbeSubtitles([
+			{ index: 3, codec_type: "subtitle", codec_name: "hdmv_pgs_subtitle" },
+			{
+				index: 4,
+				codec_type: "subtitle",
+				codec_name: "subrip",
+				tags: { LANGUAGE: "spa", TITLE: "Spanish" },
+			},
+			{ index: 5, codec_type: "subtitle", codec_name: "webvtt" },
+		]);
+		expect(extracted).toEqual([
+			{
+				id: 0,
+				streamIndex: 4,
+				label: "Spanish",
+				language: "spa",
+				codec: "subrip",
+			},
+			{
+				id: 1,
+				streamIndex: 5,
+				label: "Subtitle 2",
+				language: "",
+				codec: "webvtt",
+			},
+		]);
+
+		const fallbackDuration = buildHlsSubtitlePlaylist({
+			durationSeconds: 0,
+			segmentSeconds: 4,
+			trackPath: "addon-0",
+			singleFile: true,
+		});
+		expect(fallbackDuration).toContain("#EXTINF:4.000,\naddon-0/0.vtt");
 	});
 });
